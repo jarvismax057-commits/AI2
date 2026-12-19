@@ -64,7 +64,12 @@ void test_settings_round_trip() {
     settings.personality.formality = 0.25;
     settings.personality.response_length = ResponseLength::detailed;
     settings.model.context_size = 4096;
+    settings.model.temperature = 0.65;
+    settings.model.top_p = 0.8;
+    settings.model.top_k = 12;
     settings.voice.speed = 1.25;
+    settings.voice.recognition_model = "recognition.onnx";
+    settings.voice.synthesis_model = "synthesis.onnx";
     settings.privacy.microphone_enabled = true;
     auto saved = store.save(settings);
     expect(saved.ok(), saved.error());
@@ -73,7 +78,9 @@ void test_settings_round_trip() {
     expect(loaded.get().identity.name == settings.identity.name, "Identity did not round-trip");
     expect(loaded.get().personality.response_length == ResponseLength::detailed, "Response length did not round-trip");
     expect(loaded.get().model.context_size == 4096, "Model context did not round-trip");
+    expect(loaded.get().model.temperature == 0.65 && loaded.get().model.top_p == 0.8 && loaded.get().model.top_k == 12, "Sampling settings did not round-trip");
     expect(loaded.get().voice.speed == 1.25, "Voice speed did not round-trip");
+    expect(loaded.get().voice.recognition_model == "recognition.onnx" && loaded.get().voice.synthesis_model == "synthesis.onnx", "Voice models did not round-trip");
     expect(loaded.get().privacy.microphone_enabled, "Privacy setting did not round-trip");
 
     settings.personality.formality = 2.0;

@@ -79,7 +79,7 @@ void print_help(std::ostream& output) {
            << "  status\n"
            << "  identity show|set <name>\n"
            << "  personality show|set <formality|friendliness|directness|humor|energy|length|language|style> <value>\n"
-           << "  model list <directory>|use <gguf>|load|unload|status\n"
+           << "  model list <directory>|use <gguf>|load|unload|status|set <temperature|top-p|top-k> <value>\n"
            << "  chat <message>\n"
            << "  memory add <category> <approved:true|false> <text>\n"
            << "  memory list|search <query>|get <id>|update <id> <category> <approved> <text>|delete <id>\n"
@@ -87,8 +87,9 @@ void print_help(std::ostream& output) {
            << "  permissions grant|revoke <read|write|delete> <directory>|list\n"
            << "  action read <file>|write <file> <overwrite> <text>|write-file <file> <overwrite> <content-file>\n"
            << "  action mkdir <directory>|delete <file> <confirmed>|list <directory>|history\n"
-           << "  dev init <workspace>|propose <relative-file> <content-file>|diff|approve|rollback|reset\n"
-           << "  voice status|enable|disable|set speed <value>|set microphone <device>|set playback <device>|set voice <name>\n"
+           << "  dev init <workspace>|propose <relative-file> <content-file>|diff|test|approve|rollback|reset\n"
+           << "  language detect <text>|capabilities\n"
+           << "  voice status|devices|listen <seconds>|speak <text>|enable|disable|set speed|set microphone|set playback|set voice|set recognition-model|set synthesis-model\n"
            << "  quit\n";
 }
 
