@@ -15,16 +15,42 @@ target_include_directories(sqlite3 PUBLIC third_party/sqlite)
 target_compile_definitions(sqlite3 PRIVATE SQLITE_THREADSAFE=1 SQLITE_OMIT_LOAD_EXTENSION)
 target_link_libraries(sqlite3 PUBLIC Threads::Threads)
 
-add_library(personal_ai_core
+add_library(personal_ai_core STATIC
     src/settings.cpp
     src/memory.cpp
     src/conversation.cpp
     src/model_catalog.cpp
     src/actions.cpp
     src/development.cpp
+    src/model_factory.cpp
 )
 target_include_directories(personal_ai_core PUBLIC include)
 target_link_libraries(personal_ai_core PUBLIC sqlite3)
+
+if(PERSONAL_AI_ENABLE_LLAMACPP)
+    include(FetchContent)
+    set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+    set(LLAMA_BUILD_IS_DEV OFF CACHE BOOL "" FORCE)
+    set(LLAMA_BUILD_COMMON OFF CACHE BOOL "" FORCE)
+    set(LLAMA_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+    set(LLAMA_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
+    set(LLAMA_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+    set(LLAMA_BUILD_SERVER OFF CACHE BOOL "" FORCE)
+    set(LLAMA_BUILD_APP OFF CACHE BOOL "" FORCE)
+    set(LLAMA_BUILD_UI OFF CACHE BOOL "" FORCE)
+    set(GGML_NATIVE OFF CACHE BOOL "" FORCE)
+    FetchContent_Declare(
+        llamacpp
+        GIT_REPOSITORY https://github.com/ggml-org/llama.cpp.git
+        GIT_TAG 1579b02545274244eb159d204218d8dfab37baf0
+        GIT_SHALLOW TRUE
+    )
+    FetchContent_MakeAvailable(llamacpp)
+    target_sources(personal_ai_core PRIVATE src/llama_cpp_model.cpp)
+    target_compile_definitions(personal_ai_core PUBLIC PERSONAL_AI_HAS_LLAMACPP=1)
+    target_link_libraries(personal_ai_core PUBLIC llama)
+endif()
+
 if(MSVC)
     target_compile_options(personal_ai_core PRIVATE /W4)
 else()
@@ -44,4 +70,8 @@ if(BUILD_TESTING)
         target_compile_options(personal_ai_tests PRIVATE -Wall -Wextra -Wpedantic)
     endif()
     add_test(NAME personal_ai_tests COMMAND personal_ai_tests)
+    if(PERSONAL_AI_ENABLE_LLAMACPP)
+        add_executable(personal_ai_model_smoke tests/model_smoke.cpp)
+        target_link_libraries(personal_ai_model_smoke PRIVATE personal_ai_core)
+    endif()
 endif()

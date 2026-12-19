@@ -174,8 +174,8 @@ void test_model_catalog() {
     const auto valid = temporary.path() / "valid.gguf";
     std::vector<unsigned char> header(24, 0);
     header[0] = 0x47;
-    header[1] = 0x55;
-    header[2] = 0x47;
+    header[1] = 0x47;
+    header[2] = 0x55;
     header[3] = 0x46;
     header[4] = 2;
     write_bytes(valid, header);

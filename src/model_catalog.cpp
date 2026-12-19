@@ -22,7 +22,7 @@ Result<ModelInfo> ModelCatalog::validate_gguf(const std::filesystem::path& path)
     if (input.gcount() != static_cast<std::streamsize>(header.size())) {
         return Result<ModelInfo>::from_error("Could not read GGUF header");
     }
-    const std::array<unsigned char, 4> magic = {0x47, 0x55, 0x47, 0x46};
+    const std::array<unsigned char, 4> magic = {0x47, 0x47, 0x55, 0x46};
     if (!std::equal(magic.begin(), magic.end(), header.begin())) {
         return Result<ModelInfo>::from_error("File does not have a GGUF header");
     }
