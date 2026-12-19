@@ -1,0 +1,209 @@
+#include "personal_ai/conversation.h"
+#include "personal_ai/memory.h"
+#include "personal_ai/model_catalog.h"
+#include "personal_ai/settings.h"
+
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <iostream>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace {
+
+using namespace personal_ai;
+
+void expect(bool condition, const std::string& message) {
+    if (!condition) {
+        throw std::runtime_error(message);
+    }
+}
+
+class TempDirectory {
+public:
+    TempDirectory() {
+        static int counter = 0;
+        path_ = std::filesystem::temp_directory_path() /
+            ("personal_ai_tests_" + std::to_string(std::chrono::high_resolution_clock::now().time_since_epoch().count()) + "_" + std::to_string(counter++));
+        std::filesystem::create_directories(path_);
+    }
+
+    ~TempDirectory() {
+        std::error_code error;
+        std::filesystem::remove_all(path_, error);
+    }
+
+    const std::filesystem::path& path() const {
+        return path_;
+    }
+
+private:
+    std::filesystem::path path_;
+};
+
+void write_bytes(const std::filesystem::path& path, const std::vector<unsigned char>& bytes) {
+    std::ofstream output(path, std::ios::binary);
+    output.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+}
+
+void test_settings_round_trip() {
+    TempDirectory temporary;
+    SettingsStore store(temporary.path() / "settings.ini");
+    AppSettings settings;
+    expect(settings.identity.name.empty(), "Identity must default to unnamed");
+    settings.identity.name = "Owner's AI \\ test";
+    settings.personality.formality = 0.25;
+    settings.personality.response_length = ResponseLength::detailed;
+    settings.model.context_size = 4096;
+    settings.voice.speed = 1.25;
+    settings.privacy.microphone_enabled = true;
+    auto saved = store.save(settings);
+    expect(saved.ok(), saved.error());
+    auto loaded = store.load();
+    expect(loaded.ok(), loaded.error());
+    expect(loaded.get().identity.name == settings.identity.name, "Identity did not round-trip");
+    expect(loaded.get().personality.response_length == ResponseLength::detailed, "Response length did not round-trip");
+    expect(loaded.get().model.context_size == 4096, "Model context did not round-trip");
+    expect(loaded.get().voice.speed == 1.25, "Voice speed did not round-trip");
+    expect(loaded.get().privacy.microphone_enabled, "Privacy setting did not round-trip");
+
+    settings.personality.formality = 2.0;
+    expect(!store.save(settings).ok(), "Invalid personality values must be rejected");
+}
+
+void test_memory_crud_and_context() {
+    TempDirectory temporary;
+    const auto database = temporary.path() / "memory.db";
+    MemoryStore store(database);
+    auto opened = store.open();
+    expect(opened.ok(), opened.error());
+    auto first = store.add("Owner likes tea", "preferences", true);
+    expect(first.ok(), first.error());
+    auto second = store.add("Private unapproved note", "private", false);
+    expect(second.ok(), second.error());
+    auto search = store.search("tea", true);
+    expect(search.ok() && search.get().size() == 1, "Approved search should return one record");
+    expect(store.search("Private", true).get().empty(), "Unapproved memory leaked into approved search");
+    auto updated = store.update(first.get().id, "Owner likes green tea", "preferences", true);
+    expect(updated.ok(), updated.error());
+    expect(updated.get().content == "Owner likes green tea", "Memory update failed");
+    auto removed = store.remove(second.get().id);
+    expect(removed.ok() && removed.get(), "Memory removal failed");
+    expect(store.integrity_check().get() == "ok", "Database integrity check failed");
+
+    const auto backup = temporary.path() / "backup.db";
+    expect(store.backup(backup).ok(), "Backup failed");
+    expect(store.add("Restore target", "test", true).ok(), "Could not add restore target");
+    expect(store.restore(backup).ok(), "Restore failed");
+    expect(store.search("Restore target", false).get().empty(), "Restore did not replace database contents");
+    const auto exported = temporary.path() / "memory.json";
+    expect(store.export_json(exported).ok(), "JSON export failed");
+    expect(std::filesystem::file_size(exported) > 2, "JSON export is empty");
+}
+
+class FakeModel final : public TextModel {
+public:
+    Result<void> load(const ModelSettings&) override {
+        loaded_ = true;
+        return Result<void>::success();
+    }
+
+    Result<void> unload() override {
+        loaded_ = false;
+        return Result<void>::success();
+    }
+
+    bool is_loaded() const override {
+        return loaded_;
+    }
+
+    Result<std::string> generate(
+        const std::string& prompt,
+        const TokenCallback& on_token,
+        const CancelCallback& cancelled,
+        std::size_t) override {
+        last_prompt_ = prompt;
+        if (cancelled && cancelled()) {
+            return Result<std::string>::from_error("Generation cancelled");
+        }
+        on_token("Hello");
+        on_token(" world");
+        return Result<std::string>::from_value("Hello world");
+    }
+
+    std::string last_prompt_;
+
+private:
+    bool loaded_ = false;
+};
+
+void test_conversation_and_cancellation() {
+    FakeModel model;
+    ConversationService service(model);
+    AppSettings settings;
+    settings.identity.name = "Nova";
+    std::vector<MemoryRecord> memories = {
+        {1, "Approved fact", "facts", true, "", ""},
+        {2, "Secret unapproved fact", "facts", false, "", ""},
+    };
+    std::string streamed;
+    auto response = service.send("Tell me about Approved", settings, memories, [&streamed](const std::string& token) {
+        streamed += token;
+    });
+    expect(response.ok(), response.error());
+    expect(response.get() == "Hello world" && streamed == "Hello world", "Streaming response mismatch");
+    expect(model.last_prompt_.find("Nova") != std::string::npos, "Owner identity missing from prompt");
+    expect(model.last_prompt_.find("Approved fact") != std::string::npos, "Approved memory missing from prompt");
+    expect(model.last_prompt_.find("Secret unapproved fact") == std::string::npos, "Unapproved memory leaked into prompt");
+
+    bool cancelled = false;
+    auto cancelled_result = service.send("Stop", settings, {}, {}, [&cancelled] { return cancelled; });
+    expect(cancelled_result.ok(), cancelled_result.error());
+    cancelled = true;
+    cancelled_result = service.send("Stop", settings, {}, {}, [&cancelled] { return cancelled; });
+    expect(!cancelled_result.ok(), "Cancellation was not honored");
+}
+
+void test_model_catalog() {
+    TempDirectory temporary;
+    const auto valid = temporary.path() / "valid.gguf";
+    std::vector<unsigned char> header(24, 0);
+    header[0] = 0x47;
+    header[1] = 0x55;
+    header[2] = 0x47;
+    header[3] = 0x46;
+    header[4] = 2;
+    write_bytes(valid, header);
+    const auto invalid = temporary.path() / "invalid.gguf";
+    write_bytes(invalid, std::vector<unsigned char>(24, 0));
+    auto validated = ModelCatalog::validate_gguf(valid);
+    expect(validated.ok() && validated.get().format_version == 2, "Valid GGUF header was rejected");
+    expect(!ModelCatalog::validate_gguf(invalid).ok(), "Invalid GGUF header was accepted");
+    auto discovered = ModelCatalog::discover(temporary.path());
+    expect(discovered.ok() && discovered.get().size() == 1, "Model discovery did not find exactly one valid model");
+}
+
+}
+
+int main() {
+    const std::vector<std::pair<std::string, std::function<void()>>> tests = {
+        {"settings_round_trip", test_settings_round_trip},
+        {"memory_crud_and_context", test_memory_crud_and_context},
+        {"conversation_and_cancellation", test_conversation_and_cancellation},
+        {"model_catalog", test_model_catalog},
+    };
+    int failures = 0;
+    for (const auto& test : tests) {
+        try {
+            test.second();
+            std::cout << "PASS " << test.first << '\n';
+        } catch (const std::exception& error) {
+            ++failures;
+            std::cerr << "FAIL " << test.first << ": " << error.what() << '\n';
+        }
+    }
+    return failures == 0 ? 0 : 1;
+}
