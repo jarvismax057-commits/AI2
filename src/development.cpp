@@ -1,4 +1,5 @@
 #include "personal_ai/development.h"
+#include "personal_ai/process.h"
 
 #include <algorithm>
 #include <fstream>
@@ -226,6 +227,34 @@ Result<std::string> DevelopmentWorkspace::diff() const {
     return Result<std::string>::from_value(output.str());
 }
 
+Result<std::string> DevelopmentWorkspace::run_checks(bool owner_approved) {
+    if (!owner_approved) return Result<std::string>::from_error("Running workspace builds requires explicit owner approval");
+    if (!initialized_) return Result<std::string>::from_error("Development workspace is not initialized");
+    const auto build = workspace_root_ / ".personal_ai_build";
+    std::string transcript;
+    const auto run = [&transcript](const std::filesystem::path& executable, const std::vector<std::string>& arguments) -> Result<void> {
+        auto resolved = ProcessRunner::find_executable(executable.string());
+        if (!resolved.ok()) return Result<void>::from_error(resolved.error());
+        auto result = ProcessRunner::run(resolved.get(), arguments, {}, 300000);
+        if (!result.ok()) return Result<void>::from_error(result.error());
+        transcript += result.get().output;
+        transcript += result.get().error;
+        if (result.get().exit_code != 0) return Result<void>::from_error(transcript);
+        return Result<void>::success();
+    };
+    if (auto result = run("cmake", {
+        "-S", workspace_root_.string(), "-B", build.string(),
+        "-DPERSONAL_AI_ENABLE_UI=OFF", "-DPERSONAL_AI_ENABLE_LLAMACPP=OFF", "-DCMAKE_BUILD_TYPE=Release"
+    }); !result.ok()) return Result<std::string>::from_error(result.error());
+    if (auto result = run("cmake", {"--build", build.string(), "--parallel", "2"}); !result.ok()) {
+        return Result<std::string>::from_error(result.error());
+    }
+    if (auto result = run("ctest", {"--test-dir", build.string(), "--output-on-failure"}); !result.ok()) {
+        return Result<std::string>::from_error(result.error());
+    }
+    return Result<std::string>::from_value(transcript);
+}
+
 Result<void> DevelopmentWorkspace::reset_workspace() {
     if (!initialized_ || approved_) {
         return Result<void>::from_error("Workspace cannot be reset in its current state");
@@ -247,27 +276,34 @@ Result<void> DevelopmentWorkspace::approve(bool owner_approved) {
         return Result<void>::from_error("There are no approved development changes to promote");
     }
     const auto backup_root = workspace_root_ / ".personal_ai_backup";
-    std::vector<std::filesystem::path> applied;
+    std::vector<std::filesystem::path> backed_up;
+    const auto restore_backups = [&] {
+        for (const auto& relative : backed_up) {
+            std::error_code error;
+            std::filesystem::copy_file(
+                backup_root / relative,
+                source_root_ / relative,
+                std::filesystem::copy_options::overwrite_existing,
+                error);
+        }
+    };
     for (const auto& change : changes_) {
         const auto source_file = source_root_ / change.relative_path;
         const auto backup_file = backup_root / change.relative_path;
         if (auto result = write_file(backup_file, change.original); !result.ok()) {
+            restore_backups();
             return result;
         }
+        backed_up.push_back(change.relative_path);
         if (auto result = write_file(source_file, change.modified); !result.ok()) {
-            for (const auto& path : applied) {
-                const auto relative = std::filesystem::relative(path, source_root_);
-                std::error_code error;
-                const auto backup = backup_root / relative;
-                std::filesystem::copy_file(backup, path, std::filesystem::copy_options::overwrite_existing, error);
-            }
+            restore_backups();
             return result;
         }
         auto verified = read_file(source_file);
         if (!verified.ok() || verified.get() != change.modified) {
+            restore_backups();
             return Result<void>::from_error("Promoted source file failed verification");
         }
-        applied.push_back(source_file);
     }
     approved_ = true;
     return Result<void>::success();

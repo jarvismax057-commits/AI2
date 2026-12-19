@@ -29,8 +29,11 @@ std::string read_path(const std::filesystem::path& path) {
 class TempFile {
 public:
     TempFile() {
+        char directory[MAX_PATH];
+        const auto length = GetTempPathA(MAX_PATH, directory);
+        if (length == 0 || length >= MAX_PATH) return;
         char name[MAX_PATH];
-        if (GetTempFileNameA(" ", "pac", 0, name) == 0) return;
+        if (GetTempFileNameA(directory, "pac", 0, name) == 0) return;
         path_ = name;
         handle_ = CreateFileA(name, GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     }

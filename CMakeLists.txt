@@ -27,6 +27,7 @@ add_library(personal_ai_core STATIC
     src/process.cpp
     src/voice.cpp
     src/language.cpp
+    src/resource.cpp
 )
 target_include_directories(personal_ai_core PUBLIC include)
 target_link_libraries(personal_ai_core PUBLIC sqlite3)
@@ -95,5 +96,7 @@ if(BUILD_TESTING)
     if(PERSONAL_AI_ENABLE_LLAMACPP)
         add_executable(personal_ai_model_smoke tests/model_smoke.cpp)
         target_link_libraries(personal_ai_model_smoke PRIVATE personal_ai_core)
+        add_executable(personal_ai_model_cancel tests/model_cancel.cpp)
+        target_link_libraries(personal_ai_model_cancel PRIVATE personal_ai_core)
     endif()
 endif()

@@ -5,6 +5,7 @@
 #include "personal_ai/memory.h"
 #include "personal_ai/model_catalog.h"
 #include "personal_ai/process.h"
+#include "personal_ai/resource.h"
 #include "personal_ai/settings.h"
 #include "personal_ai/voice.h"
 
@@ -241,6 +242,7 @@ void test_development_workspace() {
     }
     DevelopmentWorkspace development(source, workspace);
     expect(development.initialize().ok(), "Could not initialize development workspace");
+    expect(!development.run_checks(false).ok(), "Workspace build ran without owner approval");
     expect(!development.propose_change("../escape.txt", "bad").ok(), "Development path traversal was allowed");
     expect(development.propose_change("src/file.txt", "modified\n").ok(), "Could not propose development change");
     expect(development.changes().size() == 1, "Development change was not recorded");
@@ -296,6 +298,34 @@ void test_language_capabilities() {
     expect(capabilities[0].recognition && !capabilities[1].recognition, "Voice language capabilities were overstated");
 }
 
+void test_resource_snapshot() {
+    auto snapshot = ResourceMonitor::snapshot();
+    expect(snapshot.ok(), snapshot.error());
+    expect(snapshot.get().total_bytes > 0, "Reported memory total is zero");
+    expect(snapshot.get().available_bytes <= snapshot.get().total_bytes, "Available memory exceeds total memory");
+}
+
+void test_development_checks() {
+    TempDirectory temporary;
+    const auto source = temporary.path() / "source";
+    const auto workspace = temporary.path() / "workspace";
+    std::filesystem::create_directories(source);
+    {
+        std::ofstream cmake(source / "CMakeLists.txt");
+        cmake << "cmake_minimum_required(VERSION 3.16)\n"
+              << "project(workspace_check LANGUAGES CXX)\n"
+              << "add_executable(workspace_check main.cpp)\n"
+              << "enable_testing()\n"
+              << "add_test(NAME workspace_check COMMAND workspace_check)\n";
+        std::ofstream main(source / "main.cpp");
+        main << "int main() { return 0; }\n";
+    }
+    DevelopmentWorkspace development(source, workspace);
+    expect(development.initialize().ok(), "Could not initialize checks workspace");
+    auto checks = development.run_checks(true);
+    expect(checks.ok(), checks.error());
+}
+
 }
 
 int main() {
@@ -306,9 +336,11 @@ int main() {
         {"model_catalog", test_model_catalog},
         {"actions_and_permissions", test_actions_and_permissions},
         {"development_workspace", test_development_workspace},
+        {"development_checks", test_development_checks},
         {"process_runner", test_process_runner},
         {"voice_vad_and_capabilities", test_voice_vad_and_capabilities},
         {"language_capabilities", test_language_capabilities},
+        {"resource_snapshot", test_resource_snapshot},
     };
     int failures = 0;
     for (const auto& test : tests) {

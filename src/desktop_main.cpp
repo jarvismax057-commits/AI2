@@ -13,6 +13,7 @@
 #include <atomic>
 #include <cctype>
 #include <functional>
+#include <future>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -67,6 +68,11 @@ public:
         build_ui();
     }
 
+    ~Desktop() {
+        cancel_requested_.store(true);
+        if (worker_.valid()) worker_.wait();
+    }
+
     void show(int argc, char** argv) {
         window_.show(argc, argv);
     }
@@ -102,13 +108,14 @@ private:
 
     void send_chat() {
         if (generating_.load()) return;
+        if (worker_.valid()) worker_.wait();
         const std::string text = chat_input_->value();
         if (text.empty()) return;
         generating_.store(true);
         cancel_requested_.store(false);
         status_->label("Generating...");
         status_->redraw();
-        std::thread([this, text] {
+        worker_ = std::async(std::launch::async, [this, text] {
             std::ostringstream output;
             const std::vector<std::string> arguments = {"chat", text};
             auto result = application_.execute(
@@ -129,7 +136,7 @@ private:
                 if (!error.empty()) chat_buffer_->append(("\nError: " + error + "\n").c_str());
                 chat_display_->redraw();
             });
-        }).detach();
+        });
     }
 
     void cancel_chat() {
@@ -166,6 +173,7 @@ private:
     Fl_Box* status_ = nullptr;
     std::atomic_bool generating_{false};
     std::atomic_bool cancel_requested_{false};
+    std::future<void> worker_;
     std::string initialization_error_;
 };
 

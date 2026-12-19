@@ -22,6 +22,7 @@ public:
     Result<void> propose_change(const std::filesystem::path& relative_path, const std::string& modified_content);
     const std::vector<DevelopmentChange>& changes() const;
     Result<std::string> diff() const;
+    Result<std::string> run_checks(bool owner_approved);
     Result<void> reset_workspace();
     Result<void> approve(bool owner_approved);
     Result<void> rollback();

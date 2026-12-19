@@ -2,6 +2,7 @@
 
 #include "personal_ai/language.h"
 #include "personal_ai/model_catalog.h"
+#include "personal_ai/resource.h"
 #include "personal_ai/voice.h"
 
 #include <algorithm>
@@ -144,6 +145,11 @@ Result<void> Application::execute(
                << "Configured model: " << (settings_.model.model_path.empty() ? "none" : settings_.model.model_path) << '\n'
                << "Voice enabled: " << (settings_.voice.enabled ? "yes" : "no") << '\n'
                << "Data directory: " << data_directory_.string() << '\n';
+        auto resources = ResourceMonitor::snapshot();
+        if (resources.ok()) {
+            output << "Memory total MiB: " << resources.get().total_bytes / (1024 * 1024) << '\n'
+                   << "Memory available MiB: " << resources.get().available_bytes / (1024 * 1024) << '\n';
+        }
         return Result<void>::success();
     }
     if (command == "identity") {
@@ -420,6 +426,12 @@ Result<void> Application::execute(
             if (!content.ok()) return Result<void>::from_error(content.error());
             if (auto result = development_->propose_change(arguments[2], content.get()); !result.ok()) return result;
             output << "Proposal preserved in isolated workspace\n";
+            return Result<void>::success();
+        }
+        if (subcommand == "test") {
+            auto checks = development_->run_checks(true);
+            if (!checks.ok()) return Result<void>::from_error(checks.error());
+            output << checks.get();
             return Result<void>::success();
         }
         if (subcommand == "diff") {

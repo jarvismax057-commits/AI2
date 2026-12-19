@@ -158,6 +158,13 @@ Result<void> write_text(const std::filesystem::path& destination, const std::str
         return Result<void>::from_error("Could not flush export file");
     }
     std::filesystem::rename(temporary, destination, error);
+#ifdef _WIN32
+    if (error) {
+        std::error_code remove_error;
+        std::filesystem::remove(destination, remove_error);
+        if (!remove_error) std::filesystem::rename(temporary, destination, error);
+    }
+#endif
     if (error) {
         return Result<void>::from_error("Could not replace export file: " + error.message());
     }
@@ -447,6 +454,12 @@ Result<void> MemoryStore::backup(const std::filesystem::path& destination) const
     }
     if (destination == database_path_) {
         return Result<void>::from_error("Backup destination must differ from the active database");
+    }
+    std::error_code error;
+    const auto parent = destination.parent_path();
+    if (!parent.empty()) {
+        std::filesystem::create_directories(parent, error);
+        if (error) return Result<void>::from_error("Could not create backup directory: " + error.message());
     }
     sqlite3* target = nullptr;
     const auto path = destination.string();

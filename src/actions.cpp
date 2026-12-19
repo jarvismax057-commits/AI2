@@ -56,6 +56,20 @@ Result<void> write_text_file(const std::filesystem::path& path, const std::strin
     return Result<void>::success();
 }
 
+Result<void> replace_file(const std::filesystem::path& temporary, const std::filesystem::path& destination) {
+    std::error_code error;
+    std::filesystem::rename(temporary, destination, error);
+#ifdef _WIN32
+    if (error) {
+        std::error_code remove_error;
+        std::filesystem::remove(destination, remove_error);
+        if (!remove_error) std::filesystem::rename(temporary, destination, error);
+    }
+#endif
+    if (error) return Result<void>::from_error("Could not replace file: " + error.message());
+    return Result<void>::success();
+}
+
 }
 
 const char* permission_name(Permission permission) {
@@ -124,12 +138,7 @@ Result<void> PermissionManager::save() const {
     if (auto result = write_text_file(temporary, content.str()); !result.ok()) {
         return result;
     }
-    std::error_code error;
-    std::filesystem::rename(temporary, storage_file_, error);
-    if (error) {
-        return Result<void>::from_error("Could not replace permissions file: " + error.message());
-    }
-    return Result<void>::success();
+    return replace_file(temporary, storage_file_);
 }
 
 Result<void> PermissionManager::grant(Permission permission, const std::filesystem::path& root) {
@@ -141,6 +150,7 @@ Result<void> PermissionManager::grant(Permission permission, const std::filesyst
     if (error) {
         return Result<void>::from_error("Could not normalize permission root: " + error.message());
     }
+    const auto previous = rules_;
     const auto existing = std::find_if(rules_.begin(), rules_.end(), [&](const PermissionRule& rule) {
         return rule.permission == permission && rule.root == normalized;
     });
@@ -148,6 +158,7 @@ Result<void> PermissionManager::grant(Permission permission, const std::filesyst
         rules_.push_back(PermissionRule{permission, normalized});
     }
     if (auto result = save(); !result.ok()) {
+        rules_ = previous;
         return result;
     }
     return Result<void>::success();
@@ -159,14 +170,23 @@ Result<void> PermissionManager::revoke(Permission permission, const std::filesys
     if (error) {
         return Result<void>::from_error("Could not normalize permission root: " + error.message());
     }
+    const auto previous = rules_;
     rules_.erase(std::remove_if(rules_.begin(), rules_.end(), [&](const PermissionRule& rule) {
         return rule.permission == permission && rule.root == normalized;
     }), rules_.end());
-    return save();
+    if (auto result = save(); !result.ok()) {
+        rules_ = previous;
+        return result;
+    }
+    return Result<void>::success();
 }
 
 Result<void> PermissionManager::require(Permission permission, const std::filesystem::path& target) const {
-    const auto normalized_target = std::filesystem::weakly_canonical(target);
+    std::error_code error;
+    const auto normalized_target = std::filesystem::weakly_canonical(target, error);
+    if (error) {
+        return Result<void>::from_error("Could not resolve action target: " + error.message());
+    }
     for (const auto& rule : rules_) {
         if (rule.permission == permission && path_within(rule.root, normalized_target)) {
             return Result<void>::success();
@@ -309,9 +329,8 @@ Result<ActionRecord> ActionEngine::write_file(const std::filesystem::path& path,
             return fail("write_file", path, "Could not write temporary file");
         }
     }
-    std::filesystem::rename(temporary, path, error);
-    if (error) {
-        return fail("write_file", path, "Could not replace target: " + error.message());
+    if (auto replaced = replace_file(temporary, path); !replaced.ok()) {
+        return fail("write_file", path, replaced.error());
     }
     std::ifstream verify(path, std::ios::binary);
     std::string verified((std::istreambuf_iterator<char>(verify)), std::istreambuf_iterator<char>());
