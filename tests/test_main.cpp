@@ -1,4 +1,6 @@
+#include "personal_ai/actions.h"
 #include "personal_ai/conversation.h"
+#include "personal_ai/development.h"
 #include "personal_ai/memory.h"
 #include "personal_ai/model_catalog.h"
 #include "personal_ai/settings.h"
@@ -186,6 +188,77 @@ void test_model_catalog() {
     expect(discovered.ok() && discovered.get().size() == 1, "Model discovery did not find exactly one valid model");
 }
 
+void test_actions_and_permissions() {
+    TempDirectory temporary;
+    const auto allowed = temporary.path() / "allowed";
+    const auto outside = temporary.path() / "outside";
+    std::filesystem::create_directories(allowed);
+    std::filesystem::create_directories(outside);
+    PermissionManager permissions(temporary.path() / "permissions.ini");
+    expect(permissions.load().ok(), "Permissions load failed");
+    ActionEngine engine(permissions, temporary.path() / "actions.log");
+    expect(engine.load_history().ok(), "Action history load failed");
+
+    expect(!engine.read_file(allowed / "secret.txt").ok(), "Read without permission was allowed");
+    expect(engine.history().size() == 1 && engine.history().back().status == ActionStatus::denied, "Denied action was not audited");
+    expect(permissions.grant(Permission::read_files, allowed).ok(), "Could not grant read permission");
+    expect(permissions.grant(Permission::write_files, allowed).ok(), "Could not grant write permission");
+    expect(permissions.grant(Permission::delete_files, allowed).ok(), "Could not grant delete permission");
+
+    {
+        std::ofstream output(allowed / "secret.txt");
+        output << "secret";
+    }
+    auto read = engine.read_file(allowed / "secret.txt");
+    expect(read.ok() && read.get().data == "secret", "Permitted read failed");
+    auto written = engine.write_file(allowed / "note.txt", "first");
+    expect(written.ok(), written.error());
+    expect(!engine.write_file(allowed / "note.txt", "second", false).ok(), "Overwrite without approval was allowed");
+    expect(engine.write_file(allowed / "note.txt", "second", true).ok(), "Approved overwrite failed");
+    expect(!engine.write_file(outside / "escape.txt", "bad").ok(), "Path traversal outside granted root was allowed");
+    expect(!engine.delete_file(allowed / "note.txt", false).ok(), "Delete without confirmation was allowed");
+    expect(engine.delete_file(allowed / "note.txt", true).ok(), "Confirmed delete failed");
+
+    PermissionManager reloaded_permissions(temporary.path() / "permissions.ini");
+    expect(reloaded_permissions.load().ok(), "Could not reload permissions");
+    expect(reloaded_permissions.rules().size() == 3, "Permissions did not persist");
+    ActionEngine reloaded_engine(reloaded_permissions, temporary.path() / "actions.log");
+    expect(reloaded_engine.load_history().ok(), "Could not reload action history");
+    expect(reloaded_engine.history().size() == engine.history().size(), "Action history did not persist");
+}
+
+void test_development_workspace() {
+    TempDirectory temporary;
+    const auto source = temporary.path() / "source";
+    const auto workspace = temporary.path() / "workspace";
+    std::filesystem::create_directories(source / "src");
+    {
+        std::ofstream output(source / "src" / "file.txt");
+        output << "original\n";
+    }
+    DevelopmentWorkspace development(source, workspace);
+    expect(development.initialize().ok(), "Could not initialize development workspace");
+    expect(!development.propose_change("../escape.txt", "bad").ok(), "Development path traversal was allowed");
+    expect(development.propose_change("src/file.txt", "modified\n").ok(), "Could not propose development change");
+    expect(development.changes().size() == 1, "Development change was not recorded");
+    {
+        std::ifstream input(source / "src" / "file.txt");
+        std::string content((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+        expect(content == "original\n", "Proposal modified production source");
+    }
+    auto diff = development.diff();
+    expect(diff.ok() && diff.get().find("+modified") != std::string::npos, "Development diff is missing changes");
+    expect(!development.approve(false).ok(), "Production promotion without owner approval was allowed");
+    expect(development.approve(true).ok(), "Owner-approved promotion failed");
+    expect(development.is_approved(), "Development workspace was not marked approved");
+    expect(development.rollback().ok(), "Development rollback failed");
+    std::ifstream restored(source / "src" / "file.txt");
+    std::string restored_content((std::istreambuf_iterator<char>(restored)), std::istreambuf_iterator<char>());
+    expect(restored_content == "original\n", "Rollback did not restore source");
+    expect(development.reset_workspace().ok(), "Could not reset development workspace");
+    expect(development.changes().empty(), "Workspace reset did not clear proposals");
+}
+
 }
 
 int main() {
@@ -194,6 +267,8 @@ int main() {
         {"memory_crud_and_context", test_memory_crud_and_context},
         {"conversation_and_cancellation", test_conversation_and_cancellation},
         {"model_catalog", test_model_catalog},
+        {"actions_and_permissions", test_actions_and_permissions},
+        {"development_workspace", test_development_workspace},
     };
     int failures = 0;
     for (const auto& test : tests) {

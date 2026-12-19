@@ -20,6 +20,8 @@ add_library(personal_ai_core
     src/memory.cpp
     src/conversation.cpp
     src/model_catalog.cpp
+    src/actions.cpp
+    src/development.cpp
 )
 target_include_directories(personal_ai_core PUBLIC include)
 target_link_libraries(personal_ai_core PUBLIC sqlite3)
