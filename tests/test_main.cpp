@@ -1,9 +1,12 @@
 #include "personal_ai/actions.h"
 #include "personal_ai/conversation.h"
 #include "personal_ai/development.h"
+#include "personal_ai/language.h"
 #include "personal_ai/memory.h"
 #include "personal_ai/model_catalog.h"
+#include "personal_ai/process.h"
 #include "personal_ai/settings.h"
+#include "personal_ai/voice.h"
 
 #include <chrono>
 #include <filesystem>
@@ -259,6 +262,40 @@ void test_development_workspace() {
     expect(development.changes().empty(), "Workspace reset did not clear proposals");
 }
 
+void test_process_runner() {
+    auto echo = ProcessRunner::run("/bin/echo", {"hello"});
+    expect(echo.ok() && echo.get().exit_code == 0 && echo.get().output == "hello\n", "Process output capture failed");
+    auto input = ProcessRunner::run("/bin/cat", {}, "process input");
+    expect(input.ok() && input.get().output == "process input", "Process input capture failed");
+    auto cancelled = ProcessRunner::run("/bin/sleep", {"5"}, {}, 1000, [] { return true; });
+    expect(!cancelled.ok(), "Process cancellation was not honored");
+}
+
+void test_voice_vad_and_capabilities() {
+    std::vector<std::uint8_t> silence(1600, 0);
+    expect(!VoiceActivityDetector::detect(silence), "Silence triggered voice activity");
+    std::vector<std::uint8_t> loud(1600, 0);
+    for (std::size_t index = 0; index + 1 < loud.size(); index += 2) {
+        loud[index] = 0x10;
+        loud[index + 1] = 0x27;
+    }
+    expect(VoiceActivityDetector::detect(loud), "Loud PCM audio did not trigger voice activity");
+    ExternalVoiceBackend backend;
+    const auto capabilities = backend.capabilities();
+    expect(!capabilities.recognition && !capabilities.synthesis, "Missing models were reported as voice capabilities");
+    expect(capabilities.voice_activity_detection, "Software VAD capability was not reported");
+}
+
+void test_language_capabilities() {
+    expect(LanguageService::detect("hello what is this").get() == "en", "English heuristic detection failed");
+    VoiceCapabilities voice;
+    voice.recognition = true;
+    voice.languages = {"en"};
+    const auto capabilities = LanguageService::capabilities({"en", "fr"}, voice, "en");
+    expect(capabilities.size() == 2 && capabilities[0].generation && capabilities[1].generation, "Model languages were not reported");
+    expect(capabilities[0].recognition && !capabilities[1].recognition, "Voice language capabilities were overstated");
+}
+
 }
 
 int main() {
@@ -269,6 +306,9 @@ int main() {
         {"model_catalog", test_model_catalog},
         {"actions_and_permissions", test_actions_and_permissions},
         {"development_workspace", test_development_workspace},
+        {"process_runner", test_process_runner},
+        {"voice_vad_and_capabilities", test_voice_vad_and_capabilities},
+        {"language_capabilities", test_language_capabilities},
     };
     int failures = 0;
     for (const auto& test : tests) {

@@ -56,6 +56,14 @@ public:
         const TokenCallback& on_token,
         const CancelCallback& cancelled,
         std::size_t max_tokens = 256) = 0;
+    virtual Result<std::vector<std::string>> supported_languages() const;
+    virtual Result<std::string> generate_chat(
+        const std::string& system_prompt,
+        const std::vector<ChatMessage>& history,
+        const std::string& user_message,
+        const TokenCallback& on_token,
+        const CancelCallback& cancelled,
+        std::size_t max_tokens = 256);
 };
 
 class ConversationService {

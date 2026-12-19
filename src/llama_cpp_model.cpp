@@ -7,13 +7,22 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <limits>
 #include <mutex>
+#include <random>
 #include <thread>
 #include <vector>
 
 namespace personal_ai {
 namespace {
+
+void backend_log(enum ggml_log_level level, const char* text, void*) {
+    if (level == GGML_LOG_LEVEL_ERROR && text) {
+        std::fputs(text, stderr);
+    }
+}
 
 bool abort_requested(void* data) {
     auto* callback = static_cast<CancelCallback*>(data);
@@ -50,6 +59,10 @@ struct AbortGuard {
 }
 
 struct LlamaCppModel::Impl {
+    ~Impl() {
+        unload_locked();
+    }
+
     Result<void> create_context() {
         if (!model) {
             return Result<void>::from_error("No llama.cpp model is loaded");
@@ -136,20 +149,79 @@ struct LlamaCppModel::Impl {
         if (!logits || !vocab) {
             return Result<llama_token>::from_error("llama.cpp did not produce output logits");
         }
+        struct Candidate {
+            llama_token token;
+            float logit;
+        };
+        std::vector<Candidate> candidates;
         const auto count = llama_vocab_n_tokens(vocab);
-        llama_token best = -1;
-        float best_logit = -std::numeric_limits<float>::infinity();
         for (llama_token token = 0; token < count; ++token) {
-            if (llama_vocab_is_control(vocab, token)) {
+            const bool end_of_generation = llama_vocab_is_eog(vocab, token);
+            const auto attributes = static_cast<int>(llama_vocab_get_attr(vocab, token));
+            const bool suppressed_attribute = (attributes & (LLAMA_TOKEN_ATTR_CONTROL | LLAMA_TOKEN_ATTR_UNUSED | LLAMA_TOKEN_ATTR_UNKNOWN)) != 0;
+            bool suppressed_markup = false;
+            if (!end_of_generation) {
+                if (const char* text = llama_vocab_get_text(vocab, token); text) {
+                    const std::string piece(text);
+                    suppressed_markup = piece.find("<|") != std::string::npos ||
+                        (piece.size() >= 2 && piece.front() == '<' && piece.back() == '>');
+                }
+            }
+            if (!end_of_generation && (suppressed_attribute || suppressed_markup || llama_vocab_is_control(vocab, token))) {
                 continue;
             }
-            if (logits[token] > best_logit) {
-                best_logit = logits[token];
-                best = token;
+            candidates.push_back(Candidate{token, logits[token]});
+        }
+        if (candidates.empty()) {
+            return Result<llama_token>::from_error("llama.cpp vocabulary has no selectable tokens");
+        }
+        std::sort(candidates.begin(), candidates.end(), [](const Candidate& left, const Candidate& right) {
+            return left.logit > right.logit;
+        });
+        llama_token best = candidates.front().token;
+        float best_logit = candidates.front().logit;
+        if (settings.temperature > 0.0 && candidates.size() > 1) {
+            if (settings.top_k > 0 && candidates.size() > settings.top_k) {
+                candidates.resize(settings.top_k);
+            }
+            std::vector<double> weights;
+            weights.reserve(candidates.size());
+            double total = 0.0;
+            for (const auto& candidate : candidates) {
+                const auto weight = std::exp((static_cast<double>(candidate.logit) - best_logit) / settings.temperature);
+                weights.push_back(weight);
+                total += weight;
+            }
+            if (total > 0.0 && std::isfinite(total)) {
+                std::size_t retained = candidates.size();
+                double cumulative = 0.0;
+                for (std::size_t index = 0; index < candidates.size(); ++index) {
+                    cumulative += weights[index] / total;
+                    if (cumulative >= settings.top_p) {
+                        retained = index + 1;
+                        break;
+                    }
+                }
+                std::uniform_real_distribution<double> distribution(0.0, 1.0);
+                const double target = distribution(random_);
+                cumulative = 0.0;
+                for (std::size_t index = 0; index < retained; ++index) {
+                    cumulative += weights[index] / total;
+                    if (target <= cumulative) {
+                        best = candidates[index].token;
+                        best_logit = candidates[index].logit;
+                        break;
+                    }
+                }
             }
         }
-        if (best < 0) {
-            return Result<llama_token>::from_error("llama.cpp vocabulary has no selectable tokens");
+        if (std::getenv("PERSONAL_AI_DEBUG_TOKENS")) {
+            char piece[256]{};
+            const auto length = llama_token_to_piece(vocab, best, piece, sizeof(piece), 0, false);
+            const char* text = llama_vocab_get_text(vocab, best);
+            std::fprintf(stderr, "token=%d attr=%d eog=%d text=%s piece=%.*s logit=%f\n",
+                best, static_cast<int>(llama_vocab_get_attr(vocab, best)), llama_vocab_is_eog(vocab, best) ? 1 : 0,
+                text ? text : "<null>", length > 0 ? length : 0, piece, best_logit);
         }
         return Result<llama_token>::from_value(best);
     }
@@ -170,7 +242,11 @@ struct LlamaCppModel::Impl {
             return Result<void>::from_error(validation.error());
         }
         static std::once_flag backend_once;
-        std::call_once(backend_once, [] { llama_backend_init(); });
+        std::call_once(backend_once, [] {
+            llama_backend_init();
+            llama_log_set(&backend_log, nullptr);
+            std::atexit([] { llama_backend_free(); });
+        });
         unload_locked();
         this->settings = settings;
         context_size = settings.context_size;
@@ -206,12 +282,11 @@ struct LlamaCppModel::Impl {
         return model && context;
     }
 
-    Result<std::string> generate(
+    Result<std::string> generate_locked(
         const std::string& prompt,
         const TokenCallback& on_token,
         const CancelCallback& cancelled,
         std::size_t max_tokens) {
-        std::lock_guard<std::mutex> lock(mutex);
         if (!model || !context || !vocab) {
             return Result<std::string>::from_error("No loaded local model is available");
         }
@@ -222,16 +297,16 @@ struct LlamaCppModel::Impl {
             return Result<std::string>::from_error("Generation cancelled");
         }
         CancelCallback cancel = cancelled ? cancelled : CancelCallback([] { return false; });
-        AbortGuard abort_guard(context, &cancel);
         if (auto result = reset_context(); !result.ok()) {
             return Result<std::string>::from_error(result.error());
         }
+        AbortGuard abort_guard(context, &cancel);
         if (prompt.size() > static_cast<std::size_t>(std::numeric_limits<int32_t>::max())) {
             return Result<std::string>::from_error("Prompt is too large to tokenize");
         }
         const auto* vocabulary = vocab;
         const auto text_size = static_cast<int32_t>(prompt.size());
-        const auto sizing = llama_tokenize(vocabulary, prompt.data(), text_size, nullptr, 0, true, false);
+        const auto sizing = llama_tokenize(vocabulary, prompt.data(), text_size, nullptr, 0, true, true);
         if (sizing == std::numeric_limits<int32_t>::min()) {
             return Result<std::string>::from_error("Prompt token count overflow");
         }
@@ -243,7 +318,7 @@ struct LlamaCppModel::Impl {
         bool tokenized = false;
         for (int attempt = 0; attempt < 3; ++attempt) {
             tokens.resize(static_cast<std::size_t>(capacity));
-            const auto token_count = llama_tokenize(vocabulary, prompt.data(), text_size, tokens.data(), capacity, true, false);
+            const auto token_count = llama_tokenize(vocabulary, prompt.data(), text_size, tokens.data(), capacity, true, true);
             if (token_count >= 0) {
                 tokens.resize(static_cast<std::size_t>(token_count));
                 tokenized = true;
@@ -309,6 +384,80 @@ struct LlamaCppModel::Impl {
         return Result<std::string>::from_value(std::move(output));
     }
 
+    Result<std::string> generate(
+        const std::string& prompt,
+        const TokenCallback& on_token,
+        const CancelCallback& cancelled,
+        std::size_t max_tokens) {
+        std::lock_guard<std::mutex> lock(mutex);
+        return generate_locked(prompt, on_token, cancelled, max_tokens);
+    }
+
+    Result<std::string> generate_chat(
+        const std::string& system_prompt,
+        const std::vector<ChatMessage>& history,
+        const std::string& user_message,
+        const TokenCallback& on_token,
+        const CancelCallback& cancelled,
+        std::size_t max_tokens) {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (!model) {
+            return Result<std::string>::from_error("No loaded local model is available");
+        }
+        std::string prompt;
+        char template_buffer[16384];
+        const auto template_length = llama_model_meta_val_str(model, "tokenizer.chat_template", template_buffer, sizeof(template_buffer));
+        if (template_length > 0 && template_length < static_cast<int32_t>(sizeof(template_buffer))) {
+            const std::string chat_template(template_buffer, static_cast<std::size_t>(template_length));
+            std::vector<llama_chat_message> messages;
+            messages.push_back(llama_chat_message{"system", system_prompt.c_str()});
+            for (const auto& message : history) {
+                messages.push_back(llama_chat_message{message.role == Role::user ? "user" : "assistant", message.content.c_str()});
+            }
+            messages.push_back(llama_chat_message{"user", user_message.c_str()});
+            const auto required = llama_chat_apply_template(chat_template.c_str(), messages.data(), messages.size(), true, nullptr, 0);
+            if (required < 0) {
+                return Result<std::string>::from_error("Could not size the model chat template");
+            }
+            bool formatted = false;
+            auto capacity = required + 1;
+            for (int attempt = 0; attempt < 3; ++attempt) {
+                std::string buffer(static_cast<std::size_t>(capacity), '\0');
+                const auto written = llama_chat_apply_template(chat_template.c_str(), messages.data(), messages.size(), true, buffer.data(), capacity);
+                if (written >= 0 && written < capacity) {
+                    buffer.resize(static_cast<std::size_t>(written));
+                    prompt = std::move(buffer);
+                    formatted = true;
+                    break;
+                }
+                capacity = written >= 0 ? written + 1 : capacity * 2;
+            }
+            if (!formatted) {
+                return Result<std::string>::from_error("Could not apply the model chat template");
+            }
+        } else {
+            ContextManager context;
+            for (const auto& message : history) {
+                context.add(message.role, message.content);
+            }
+            prompt = context.build_prompt(system_prompt, user_message);
+        }
+        return generate_locked(prompt, on_token, cancelled, max_tokens);
+    }
+
+    Result<std::vector<std::string>> supported_languages() const {
+        std::lock_guard<std::mutex> lock(mutex);
+        std::vector<std::string> languages;
+        if (!model) return Result<std::vector<std::string>>::from_value(languages);
+        const auto count = llama_model_meta_arr_n(model, "general.languages");
+        for (int32_t index = 0; index < count; ++index) {
+            if (const char* language = llama_model_meta_arr_str(model, "general.languages", index); language) {
+                languages.emplace_back(language);
+            }
+        }
+        return Result<std::vector<std::string>>::from_value(std::move(languages));
+    }
+
     ModelSettings settings;
     llama_model* model = nullptr;
     llama_context* context = nullptr;
@@ -318,6 +467,7 @@ struct LlamaCppModel::Impl {
     int32_t threads = 1;
     int32_t next_position = 0;
     int32_t logits_index = -1;
+    std::mt19937 random_{std::random_device{}()};
     mutable std::mutex mutex;
 };
 
@@ -344,6 +494,20 @@ Result<std::string> LlamaCppModel::generate(
     const CancelCallback& cancelled,
     std::size_t max_tokens) {
     return impl_->generate(prompt, on_token, cancelled, max_tokens);
+}
+
+Result<std::vector<std::string>> LlamaCppModel::supported_languages() const {
+    return impl_->supported_languages();
+}
+
+Result<std::string> LlamaCppModel::generate_chat(
+    const std::string& system_prompt,
+    const std::vector<ChatMessage>& history,
+    const std::string& user_message,
+    const TokenCallback& on_token,
+    const CancelCallback& cancelled,
+    std::size_t max_tokens) {
+    return impl_->generate_chat(system_prompt, history, user_message, on_token, cancelled, max_tokens);
 }
 
 }

@@ -23,6 +23,10 @@ add_library(personal_ai_core STATIC
     src/actions.cpp
     src/development.cpp
     src/model_factory.cpp
+    src/application.cpp
+    src/process.cpp
+    src/voice.cpp
+    src/language.cpp
 )
 target_include_directories(personal_ai_core PUBLIC include)
 target_link_libraries(personal_ai_core PUBLIC sqlite3)
@@ -49,6 +53,24 @@ if(PERSONAL_AI_ENABLE_LLAMACPP)
     target_sources(personal_ai_core PRIVATE src/llama_cpp_model.cpp)
     target_compile_definitions(personal_ai_core PUBLIC PERSONAL_AI_HAS_LLAMACPP=1)
     target_link_libraries(personal_ai_core PUBLIC llama)
+endif()
+
+if(PERSONAL_AI_ENABLE_UI)
+    include(FetchContent)
+    set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+    set(FLTK_BUILD_TEST OFF CACHE BOOL "" FORCE)
+    set(FLTK_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+    set(FLTK_BUILD_FLUID OFF CACHE BOOL "" FORCE)
+    set(FLTK_BUILD_HTML_DOCS OFF CACHE BOOL "" FORCE)
+    FetchContent_Declare(
+        fltk
+        GIT_REPOSITORY https://github.com/fltk/fltk.git
+        GIT_TAG 702172a951a2bb4f25afe31008ef3fcbb5bfb92f
+        GIT_SHALLOW TRUE
+    )
+    FetchContent_MakeAvailable(fltk)
+    add_executable(personal_ai_desktop src/desktop_main.cpp)
+    target_link_libraries(personal_ai_desktop PRIVATE personal_ai_core fltk)
 endif()
 
 if(MSVC)

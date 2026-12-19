@@ -34,6 +34,9 @@ struct ModelSettings {
     std::uint32_t context_size = 2048;
     std::uint32_t threads = 0;
     bool use_gpu = false;
+    double temperature = 0.8;
+    double top_p = 0.95;
+    std::uint32_t top_k = 40;
 };
 
 struct VoiceSettings {
@@ -41,6 +44,8 @@ struct VoiceSettings {
     std::string microphone_device;
     std::string playback_device;
     std::string voice_name;
+    std::string recognition_model;
+    std::string synthesis_model;
     double speed = 1.0;
     bool push_to_talk = true;
 };

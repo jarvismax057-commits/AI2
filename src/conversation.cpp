@@ -108,6 +108,24 @@ std::string PromptBuilder::system_prompt(const AppSettings& settings, const std:
     return prompt.str();
 }
 
+Result<std::vector<std::string>> TextModel::supported_languages() const {
+    return Result<std::vector<std::string>>::from_value(std::vector<std::string>{});
+}
+
+Result<std::string> TextModel::generate_chat(
+    const std::string& system_prompt,
+    const std::vector<ChatMessage>& history,
+    const std::string& user_message,
+    const TokenCallback& on_token,
+    const CancelCallback& cancelled,
+    std::size_t max_tokens) {
+    ContextManager context;
+    for (const auto& message : history) {
+        context.add(message.role, message.content);
+    }
+    return generate(context.build_prompt(system_prompt, user_message), on_token, cancelled, max_tokens);
+}
+
 ConversationService::ConversationService(TextModel& model, ContextManager context)
     : model_(model), context_(std::move(context)) {}
 
@@ -174,10 +192,10 @@ Result<std::string> ConversationService::send(
         return matches;
     };
     const auto memories = relevant(user_message);
-    const auto prompt = context_.build_prompt(PromptBuilder::system_prompt(settings, memories), user_message);
+    const auto system_prompt = PromptBuilder::system_prompt(settings, memories);
     const TokenCallback token_callback = on_token ? on_token : TokenCallback([](const std::string&) {});
     const CancelCallback cancel_callback = cancelled ? cancelled : CancelCallback([] { return false; });
-    auto generated = model_.generate(prompt, token_callback, cancel_callback);
+    auto generated = model_.generate_chat(system_prompt, context_.messages(), user_message, token_callback, cancel_callback);
     if (!generated.ok()) {
         return generated;
     }

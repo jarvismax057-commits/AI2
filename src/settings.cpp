@@ -183,10 +183,21 @@ Result<void> validate_settings(const AppSettings& settings) {
     if (settings.model.threads > 64) {
         return Result<void>::from_error("Model thread count cannot exceed 64");
     }
+    if (!std::isfinite(settings.model.temperature) || settings.model.temperature < 0.0 || settings.model.temperature > 2.0) {
+        return Result<void>::from_error("Model temperature must be between 0 and 2");
+    }
+    if (!std::isfinite(settings.model.top_p) || settings.model.top_p <= 0.0 || settings.model.top_p > 1.0) {
+        return Result<void>::from_error("Model top_p must be greater than 0 and at most 1");
+    }
+    if (settings.model.top_k > 10000) {
+        return Result<void>::from_error("Model top_k cannot exceed 10000");
+    }
     if (!std::isfinite(settings.voice.speed) || settings.voice.speed < 0.5 || settings.voice.speed > 2.0) {
         return Result<void>::from_error("Voice speed must be between 0.5 and 2.0");
     }
     if (has_control_characters(settings.voice.voice_name) ||
+        has_control_characters(settings.voice.recognition_model) ||
+        has_control_characters(settings.voice.synthesis_model) ||
         has_control_characters(settings.voice.microphone_device) ||
         has_control_characters(settings.voice.playback_device)) {
         return Result<void>::from_error("Voice settings contain invalid control characters");
@@ -290,10 +301,15 @@ Result<AppSettings> SettingsStore::load() const {
     if (auto result = assign_uint("model.context_size", settings.model.context_size); !result.ok()) return Result<AppSettings>::from_error(result.error());
     if (auto result = assign_uint("model.threads", settings.model.threads); !result.ok()) return Result<AppSettings>::from_error(result.error());
     if (auto result = assign_bool("model.use_gpu", settings.model.use_gpu); !result.ok()) return Result<AppSettings>::from_error(result.error());
+    if (auto result = assign_double("model.temperature", settings.model.temperature); !result.ok()) return Result<AppSettings>::from_error(result.error());
+    if (auto result = assign_double("model.top_p", settings.model.top_p); !result.ok()) return Result<AppSettings>::from_error(result.error());
+    if (auto result = assign_uint("model.top_k", settings.model.top_k); !result.ok()) return Result<AppSettings>::from_error(result.error());
     if (auto result = assign_bool("voice.enabled", settings.voice.enabled); !result.ok()) return Result<AppSettings>::from_error(result.error());
     assign_string("voice.microphone_device", settings.voice.microphone_device);
     assign_string("voice.playback_device", settings.voice.playback_device);
     assign_string("voice.voice_name", settings.voice.voice_name);
+    assign_string("voice.recognition_model", settings.voice.recognition_model);
+    assign_string("voice.synthesis_model", settings.voice.synthesis_model);
     if (auto result = assign_double("voice.speed", settings.voice.speed); !result.ok()) return Result<AppSettings>::from_error(result.error());
     if (auto result = assign_bool("voice.push_to_talk", settings.voice.push_to_talk); !result.ok()) return Result<AppSettings>::from_error(result.error());
     if (auto result = assign_bool("privacy.background_enabled", settings.privacy.background_enabled); !result.ok()) return Result<AppSettings>::from_error(result.error());
@@ -328,10 +344,15 @@ Result<void> SettingsStore::save(const AppSettings& settings) const {
         {"model.context_size", std::to_string(settings.model.context_size)},
         {"model.threads", std::to_string(settings.model.threads)},
         {"model.use_gpu", boolean(settings.model.use_gpu)},
+        {"model.temperature", number(settings.model.temperature)},
+        {"model.top_p", number(settings.model.top_p)},
+        {"model.top_k", std::to_string(settings.model.top_k)},
         {"voice.enabled", boolean(settings.voice.enabled)},
         {"voice.microphone_device", settings.voice.microphone_device},
         {"voice.playback_device", settings.voice.playback_device},
         {"voice.voice_name", settings.voice.voice_name},
+        {"voice.recognition_model", settings.voice.recognition_model},
+        {"voice.synthesis_model", settings.voice.synthesis_model},
         {"voice.speed", number(settings.voice.speed)},
         {"voice.push_to_talk", boolean(settings.voice.push_to_talk)},
         {"privacy.background_enabled", boolean(settings.privacy.background_enabled)},
