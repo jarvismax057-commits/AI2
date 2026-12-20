@@ -5,8 +5,8 @@ Status labels are evidence-based: **Implemented**, **Unit-tested**, **Integratio
 | Capability | Current status and evidence |
 | --- | --- |
 | C++17/CMake modular core | Implemented; clean Linux Debug, Release, and sanitizer builds; both CTest targets pass. |
-| Neutral owner-selected identity | Implemented and unit-tested; runtime name changes persist without model replacement. |
-| Personality and language settings | Implemented and unit-tested; independent persistent settings. |
+| Neutral owner-selected identity | Implemented and unit-tested; runtime name changes persist without model replacement, and rejected updates preserve valid runtime settings. |
+| Personality and language settings | Implemented and unit-tested; independent persistent settings with rollback on rejected saves. |
 | SQLite memory | Implemented and unit-tested on Linux: CRUD, categories, search, approved filtering, UTF-8 lexical context, export, backup, restore, reopen persistence, and integrity check. |
 | GGUF discovery/validation | Implemented and unit-tested; real GGUF header accepted after correcting magic validation. |
 | llama.cpp model lifecycle | Implemented; real model load/unload and model selection exercised on Linux. |
@@ -20,7 +20,7 @@ Status labels are evidence-based: **Implemented**, **Unit-tested**, **Integratio
 | Voice architecture and VAD | Implemented; VAD, missing-asset, and capability unit tests pass. WinMM and ALSA capture/playback plus whisper.cpp/Piper adapters are present. |
 | Voice hardware and speech | **Not hardware-tested / not integration-tested.** No microphone, recognition model, synthesis model, or audible output was available for verification. |
 | FLTK desktop source | Implemented with Chat, Console, and Models tabs, cancellation, and worker lifetime management. Local compilation remains blocked by missing X11 headers; Windows CI compilation is tracked separately. |
-| Windows 11 | CI on `windows-2022` compiled and linked the desktop, llama.cpp, WinMM audio, CLI, and tests; push run `50605899851` passed 2/2 CTest targets. No Windows 11 runtime or audio-hardware verification is claimed yet. |
+| Windows 11 | CI on `windows-2022` compiled and linked the desktop, llama.cpp, WinMM audio, CLI, and tests; push run `50606702161` and PR run `50606705618` passed 2/2 CTest targets for `99d53d7`. No Windows 11 runtime or audio-hardware verification is claimed yet. |
 | Resource monitoring | Implemented and unit-tested on Linux and implemented for Windows. The verified official Q8 model integrated CLI run peaked at 228000 KiB RSS on an approximately 5.9 GiB Linux host; this does not prove suitability for the 8 GB target. |
 | Privacy and background controls | Settings and local-only behavior are implemented. Hidden monitoring and silent network transmission are not implemented. Background startup/start-on-login behavior is not finished. |
 | Packaging and production readiness | Not complete. Windows packaging, native audio validation, full desktop validation, and owner review remain. |

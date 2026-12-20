@@ -10,9 +10,9 @@ cmake --build build --parallel 2
 ctest --test-dir build --output-on-failure
 ```
 
-Result: **2/2 CTest targets passed**, containing 13 internal test groups and the executable-level CLI workflow:
+Result: **2/2 CTest targets passed**, containing 14 internal test groups and the executable-level CLI workflow:
 
-- settings round-trip and validation
+- settings round-trip, validation, and rollback of rejected runtime updates
 - SQLite memory CRUD, approved search, UTF-8 context, backup/restore, export, reopen persistence, and integrity
 - conversation streaming, history, approved-memory isolation, and cancellation
 - GGUF discovery and validation
@@ -65,7 +65,7 @@ The final real-model chat run exited with status 0 and no ASAN error report. Ear
 
 ## Desktop and platform verification
 
-The Windows CI job uses `runs-on: windows-2022` with the Visual Studio 17 2022 generator. It builds FLTK, llama.cpp, the CLI, desktop executable, and tests. Push run `50605899851` for commit `ca3fdd1` passed both jobs: `personal_ai_desktop.exe` linked, `windows_audio.cpp` compiled, and Windows CTest reported **2/2 targets passed**. The corresponding PR run and the final documentation commit are tracked separately in PR #1.
+The Windows CI job uses `runs-on: windows-2022` with the Visual Studio 17 2022 generator. It builds FLTK, llama.cpp, the CLI, desktop executable, and tests. Push run `50606702161` and PR run `50606705618` for commit `99d53d7` passed both jobs: `personal_ai_desktop.exe` linked, `windows_audio.cpp` compiled, and Windows CTest reported **2/2 targets passed**. The final documentation-only commit is tracked separately in PR #1.
 
 An FLTK configure/build was also attempted locally. Compilation stopped because the host lacks `X11/Xlocale.h` and other native X11 development files. Therefore:
 
@@ -92,4 +92,4 @@ These are small-model, host-specific measurements. They do not prove combined FL
 
 ## Latest implementation commit
 
-The implementation checkpoint before this documentation update is `ca3fdd1` (`Isolate Win32 file replacement and strengthen cancellation tests`). Use `git log -1` for the final delivery commit.
+The implementation checkpoint before this documentation update is `99d53d7` (`Preserve valid settings after rejected updates`). Use `git log -1` for the final delivery commit.
