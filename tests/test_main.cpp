@@ -9,6 +9,7 @@
 #include "personal_ai/settings.h"
 #include "personal_ai/voice.h"
 
+#include <atomic>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -16,6 +17,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -297,8 +299,14 @@ void test_process_runner() {
     expect(echo.ok() && echo.get().exit_code == 0 && echo.get().output == "hello\n", "Process output capture failed");
     auto input = ProcessRunner::run(PERSONAL_AI_PROCESS_HELPER, {"cat"}, "process input");
     expect(input.ok() && input.get().output == "process input", "Process input capture failed");
-    auto cancelled = ProcessRunner::run(PERSONAL_AI_PROCESS_HELPER, {"sleep", "5000"}, {}, 1000, [] { return true; });
-    expect(!cancelled.ok(), "Process cancellation was not honored");
+    std::atomic_bool cancel_requested{false};
+    std::thread canceller([&cancel_requested] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        cancel_requested.store(true);
+    });
+    auto cancelled = ProcessRunner::run(PERSONAL_AI_PROCESS_HELPER, {"sleep", "5000"}, {}, 10000, [&cancel_requested] { return cancel_requested.load(); });
+    canceller.join();
+    expect(!cancelled.ok() && cancelled.error().find("cancelled") != std::string::npos, "Process cancellation was not honored");
 }
 
 void test_voice_vad_and_capabilities() {

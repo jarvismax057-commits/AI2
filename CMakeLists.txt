@@ -29,6 +29,7 @@ add_library(personal_ai_core STATIC
     src/language.cpp
     src/resource.cpp
     src/windows_audio.cpp
+    src/platform_file.cpp
 )
 target_include_directories(personal_ai_core PUBLIC include)
 target_link_libraries(personal_ai_core PUBLIC sqlite3)

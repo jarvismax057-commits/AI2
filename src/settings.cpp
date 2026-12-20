@@ -9,9 +9,7 @@
 #include <vector>
 #include <system_error>
 
-#ifdef _WIN32
-#include <windows.h>
-#endif
+#include "platform_file.h"
 
 namespace personal_ai {
 namespace {
@@ -117,11 +115,11 @@ bool has_control_characters(const std::string& value) {
 
 Result<void> replace_file(const std::filesystem::path& temporary, const std::filesystem::path& destination) {
 #ifdef _WIN32
-    if (MoveFileExW(temporary.c_str(), destination.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0) {
+    std::string error;
+    if (replace_file_windows(temporary, destination, error)) {
         return Result<void>::success();
     }
-    const auto error = std::error_code(static_cast<int>(GetLastError()), std::system_category());
-    return Result<void>::from_error("Could not replace settings file: " + error.message());
+    return Result<void>::from_error("Could not replace settings file: " + error);
 #else
     std::error_code error;
     std::filesystem::rename(temporary, destination, error);
