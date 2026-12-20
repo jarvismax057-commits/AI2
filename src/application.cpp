@@ -163,8 +163,12 @@ Result<void> Application::execute(
             return Result<void>::success();
         }
         if (arguments[1] == "set" && arguments.size() >= 3) {
+            const auto previous = settings_;
             settings_.identity.name = join(arguments, 2);
-            if (auto result = save_settings(); !result.ok()) return result;
+            if (auto result = save_settings(); !result.ok()) {
+                settings_ = previous;
+                return result;
+            }
             output << "Identity saved\n";
             return Result<void>::success();
         }
@@ -173,17 +177,20 @@ Result<void> Application::execute(
     if (command == "personality") {
         if (arguments.size() < 2) return Result<void>::from_error("Usage: personality show|set <key> <value>");
         if (arguments[1] == "show") {
-            output << std::fixed << std::setprecision(2)
-                   << "formality=" << settings_.personality.formality << '\n'
-                   << "friendliness=" << settings_.personality.friendliness << '\n'
-                   << "directness=" << settings_.personality.directness << '\n'
-                   << "humor=" << settings_.personality.humor << '\n'
-                   << "energy=" << settings_.personality.conversational_energy << '\n'
-                   << "language=" << settings_.personality.preferred_language << '\n'
-                   << "style=" << settings_.personality.communication_style << '\n';
+            std::ostringstream formatted;
+            formatted << std::fixed << std::setprecision(2)
+                      << "formality=" << settings_.personality.formality << '\n'
+                      << "friendliness=" << settings_.personality.friendliness << '\n'
+                      << "directness=" << settings_.personality.directness << '\n'
+                      << "humor=" << settings_.personality.humor << '\n'
+                      << "energy=" << settings_.personality.conversational_energy << '\n'
+                      << "language=" << settings_.personality.preferred_language << '\n'
+                      << "style=" << settings_.personality.communication_style << '\n';
+            output << formatted.str();
             return Result<void>::success();
         }
         if (arguments[1] == "set" && arguments.size() >= 4) {
+            const auto previous = settings_;
             const auto& key = arguments[2];
             const auto value = join(arguments, 3);
             if (key == "language") settings_.personality.preferred_language = value;
@@ -203,7 +210,10 @@ Result<void> Application::execute(
                 else if (key == "energy") settings_.personality.conversational_energy = number.get();
                 else return Result<void>::from_error("Unknown personality key");
             }
-            if (auto result = save_settings(); !result.ok()) return result;
+            if (auto result = save_settings(); !result.ok()) {
+                settings_ = previous;
+                return result;
+            }
             output << "Personality saved\n";
             return Result<void>::success();
         }
@@ -221,8 +231,12 @@ Result<void> Application::execute(
         if (subcommand == "use" && arguments.size() >= 3) {
             auto valid = ModelCatalog::validate_gguf(arguments[2]);
             if (!valid.ok()) return Result<void>::from_error(valid.error());
+            const auto previous = settings_;
             settings_.model.model_path = arguments[2];
-            if (auto result = save_settings(); !result.ok()) return result;
+            if (auto result = save_settings(); !result.ok()) {
+                settings_ = previous;
+                return result;
+            }
             if (auto result = ensure_model_loaded(); !result.ok()) return result;
             output << "Model loaded: " << settings_.model.model_path << '\n';
             return Result<void>::success();
@@ -249,13 +263,17 @@ Result<void> Application::execute(
             return Result<void>::success();
         }
         if (subcommand == "set" && arguments.size() >= 4) {
+            const auto previous = settings_;
             auto value = parse_number(arguments[3]);
             if (!value.ok()) return Result<void>::from_error(value.error());
             if (arguments[2] == "temperature") settings_.model.temperature = value.get();
             else if (arguments[2] == "top-p") settings_.model.top_p = value.get();
             else if (arguments[2] == "top-k" && value.get() >= 0 && value.get() <= 10000) settings_.model.top_k = static_cast<std::uint32_t>(value.get());
             else return Result<void>::from_error("Invalid model sampling setting");
-            if (auto result = save_settings(); !result.ok()) return result;
+            if (auto result = save_settings(); !result.ok()) {
+                settings_ = previous;
+                return result;
+            }
             if (model_->is_loaded()) {
                 if (auto result = model_->load(settings_.model); !result.ok()) return result;
             }
@@ -542,20 +560,29 @@ Result<void> Application::execute(
             return Result<void>::success();
         }
         if (arguments[1] == "enable") {
+            const auto previous = settings_;
             settings_.voice.enabled = true;
             settings_.privacy.microphone_enabled = true;
-            if (auto result = save_settings(); !result.ok()) return result;
+            if (auto result = save_settings(); !result.ok()) {
+                settings_ = previous;
+                return result;
+            }
             output << "Voice settings enabled; capabilities depend on installed components\n";
             return Result<void>::success();
         }
         if (arguments[1] == "disable") {
+            const auto previous = settings_;
             settings_.voice.enabled = false;
             settings_.privacy.microphone_enabled = false;
-            if (auto result = save_settings(); !result.ok()) return result;
+            if (auto result = save_settings(); !result.ok()) {
+                settings_ = previous;
+                return result;
+            }
             output << "Voice and microphone access disabled\n";
             return Result<void>::success();
         }
         if (arguments[1] == "set" && arguments.size() >= 4) {
+            const auto previous = settings_;
             if (arguments[2] == "speed") {
                 auto speed = parse_number(arguments[3]);
                 if (!speed.ok()) return Result<void>::from_error(speed.error());
@@ -566,7 +593,10 @@ Result<void> Application::execute(
             else if (arguments[2] == "recognition-model") settings_.voice.recognition_model = arguments[3];
             else if (arguments[2] == "synthesis-model") settings_.voice.synthesis_model = arguments[3];
             else return Result<void>::from_error("Unknown voice setting");
-            if (auto result = save_settings(); !result.ok()) return result;
+            if (auto result = save_settings(); !result.ok()) {
+                settings_ = previous;
+                return result;
+            }
             output << "Voice settings saved\n";
             return Result<void>::success();
         }

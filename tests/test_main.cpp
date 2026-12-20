@@ -1,4 +1,5 @@
 #include "personal_ai/actions.h"
+#include "personal_ai/application.h"
 #include "personal_ai/conversation.h"
 #include "personal_ai/development.h"
 #include "personal_ai/language.h"
@@ -15,6 +16,7 @@
 #include <fstream>
 #include <functional>
 #include <iostream>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -334,6 +336,32 @@ void test_language_capabilities() {
     expect(capabilities[0].recognition && !capabilities[1].recognition, "Voice language capabilities were overstated");
 }
 
+void test_application_settings_rollback() {
+    TempDirectory temporary;
+    Application application(temporary.path());
+    expect(application.initialize().ok(), "Application initialization failed");
+    std::ostringstream output;
+    expect(!application.execute({"personality", "set", "formality", "2"}, output).ok(), "Invalid personality value was accepted");
+    output.str("");
+    output.clear();
+    expect(application.execute({"personality", "show"}, output).ok(), "Personality status failed");
+    expect(output.str().find("formality=0.50") != std::string::npos, "Failed personality save changed runtime settings");
+    output.str("");
+    output.clear();
+    expect(!application.execute({"voice", "set", "speed", "3"}, output).ok(), "Invalid voice speed was accepted");
+    output.str("");
+    output.clear();
+    expect(application.execute({"voice", "status"}, output).ok(), "Voice status failed");
+    expect(output.str().find("Voice speed: 1\n") != std::string::npos, "Failed voice save changed runtime settings");
+    output.str("");
+    output.clear();
+    expect(!application.execute({"identity", "set", "bad\nname"}, output).ok(), "Invalid identity was accepted");
+    output.str("");
+    output.clear();
+    expect(application.execute({"identity", "show"}, output).ok(), "Identity status failed");
+    expect(output.str() == "unnamed\n", "Failed identity save changed runtime settings");
+}
+
 void test_resource_snapshot() {
     auto snapshot = ResourceMonitor::snapshot();
     expect(snapshot.ok(), snapshot.error());
@@ -414,6 +442,7 @@ int main() {
         {"voice_vad_and_capabilities", test_voice_vad_and_capabilities},
         {"voice_missing_assets", test_voice_missing_assets},
         {"language_capabilities", test_language_capabilities},
+        {"application_settings_rollback", test_application_settings_rollback},
         {"resource_snapshot", test_resource_snapshot},
     };
     int failures = 0;
