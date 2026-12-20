@@ -38,6 +38,16 @@ Result<std::string> read_file(const std::filesystem::path& path) {
 
 Result<void> write_file(const std::filesystem::path& path, const std::string& content) {
     std::error_code error;
+    const bool target_exists = std::filesystem::exists(path, error);
+    if (error) {
+        return Result<void>::from_error("Could not inspect development target: " + error.message());
+    }
+    if (target_exists && std::filesystem::is_directory(path, error)) {
+        return Result<void>::from_error("Development target is a directory");
+    }
+    if (error) {
+        return Result<void>::from_error("Could not inspect development target: " + error.message());
+    }
     const auto parent = path.parent_path();
     if (!parent.empty()) {
         std::filesystem::create_directories(parent, error);
@@ -248,10 +258,16 @@ Result<std::string> DevelopmentWorkspace::run_checks(bool owner_approved) {
         "-S", workspace_root_.string(), "-B", build.string(),
         "-DPERSONAL_AI_ENABLE_UI=OFF", "-DPERSONAL_AI_ENABLE_LLAMACPP=OFF", "-DCMAKE_BUILD_TYPE=Release"
     }); !result.ok()) return Result<std::string>::from_error(result.error());
-    if (auto result = run("cmake", {"--build", build.string(), "--parallel", "2"}); !result.ok()) {
+    std::vector<std::string> build_arguments = {"--build", build.string(), "--parallel", "2"};
+    std::vector<std::string> test_arguments = {"--test-dir", build.string(), "--output-on-failure"};
+#ifdef _WIN32
+    build_arguments.insert(build_arguments.end(), {"--config", "Release"});
+    test_arguments.insert(test_arguments.end(), {"-C", "Release"});
+#endif
+    if (auto result = run("cmake", build_arguments); !result.ok()) {
         return Result<std::string>::from_error(result.error());
     }
-    if (auto result = run("ctest", {"--test-dir", build.string(), "--output-on-failure"}); !result.ok()) {
+    if (auto result = run("ctest", test_arguments); !result.ok()) {
         return Result<std::string>::from_error(result.error());
     }
     return Result<std::string>::from_value(transcript);
