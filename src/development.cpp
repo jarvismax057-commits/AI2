@@ -6,6 +6,10 @@
 #include <sstream>
 #include <system_error>
 
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
 namespace personal_ai {
 namespace {
 
@@ -51,19 +55,17 @@ Result<void> write_file(const std::filesystem::path& path, const std::string& co
             return Result<void>::from_error("Could not write development file");
         }
     }
-    std::filesystem::rename(temporary, path, error);
 #ifdef _WIN32
-    if (error) {
-        std::error_code remove_error;
-        std::filesystem::remove(path, remove_error);
-        if (!remove_error) {
-            std::filesystem::rename(temporary, path, error);
-        }
+    if (MoveFileExW(temporary.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0) {
+        const auto replace_error = std::error_code(static_cast<int>(GetLastError()), std::system_category());
+        return Result<void>::from_error("Could not replace development file: " + replace_error.message());
     }
-#endif
+#else
+    std::filesystem::rename(temporary, path, error);
     if (error) {
         return Result<void>::from_error("Could not replace development file: " + error.message());
     }
+#endif
     return Result<void>::success();
 }
 

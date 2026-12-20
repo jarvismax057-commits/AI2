@@ -293,11 +293,11 @@ void test_development_workspace() {
 }
 
 void test_process_runner() {
-    auto echo = ProcessRunner::run("/bin/echo", {"hello"});
+    auto echo = ProcessRunner::run(PERSONAL_AI_PROCESS_HELPER, {"echo", "hello"});
     expect(echo.ok() && echo.get().exit_code == 0 && echo.get().output == "hello\n", "Process output capture failed");
-    auto input = ProcessRunner::run("/bin/cat", {}, "process input");
+    auto input = ProcessRunner::run(PERSONAL_AI_PROCESS_HELPER, {"cat"}, "process input");
     expect(input.ok() && input.get().output == "process input", "Process input capture failed");
-    auto cancelled = ProcessRunner::run("/bin/sleep", {"5"}, {}, 1000, [] { return true; });
+    auto cancelled = ProcessRunner::run(PERSONAL_AI_PROCESS_HELPER, {"sleep", "5000"}, {}, 1000, [] { return true; });
     expect(!cancelled.ok(), "Process cancellation was not honored");
 }
 

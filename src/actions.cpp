@@ -8,6 +8,10 @@
 #include <sstream>
 #include <system_error>
 
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
 namespace personal_ai {
 namespace {
 
@@ -57,17 +61,18 @@ Result<void> write_text_file(const std::filesystem::path& path, const std::strin
 }
 
 Result<void> replace_file(const std::filesystem::path& temporary, const std::filesystem::path& destination) {
+#ifdef _WIN32
+    if (MoveFileExW(temporary.c_str(), destination.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0) {
+        return Result<void>::success();
+    }
+    const auto error = std::error_code(static_cast<int>(GetLastError()), std::system_category());
+    return Result<void>::from_error("Could not replace file: " + error.message());
+#else
     std::error_code error;
     std::filesystem::rename(temporary, destination, error);
-#ifdef _WIN32
-    if (error) {
-        std::error_code remove_error;
-        std::filesystem::remove(destination, remove_error);
-        if (!remove_error) std::filesystem::rename(temporary, destination, error);
-    }
-#endif
     if (error) return Result<void>::from_error("Could not replace file: " + error.message());
     return Result<void>::success();
+#endif
 }
 
 }
