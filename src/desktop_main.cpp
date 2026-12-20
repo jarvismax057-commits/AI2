@@ -34,7 +34,7 @@ void post_to_ui(UiCallback callback) {
     Fl::awake(run_ui_callback, new UiCallback(std::move(callback)));
 }
 
-Result<std::vector<std::string>> parse_command(const std::string& line) {
+personal_ai::Result<std::vector<std::string>> parse_command(const std::string& line) {
     std::vector<std::string> arguments;
     std::string current;
     char quote = 0;
@@ -176,7 +176,7 @@ private:
             status_->redraw();
             return;
         }
-        chat_buffer_->clear();
+        chat_buffer_->remove(0, chat_buffer_->length());
         chat_input_->value("");
         status_->label("Ready");
         status_->redraw();
