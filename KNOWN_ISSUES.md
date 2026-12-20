@@ -12,4 +12,4 @@
 10. **Production self-development requires owner action.** Proposals and rollbacks are implemented, but no AI-driven protected production update has been approved or deployed.
 11. **Target resource suitability is unproven.** The verified small-model integrated run peaked at approximately 223 MiB RSS on an approximately 5.9 GiB Linux host. Combined model/UI/audio memory has not been measured on an 8 GB Windows laptop.
 12. **Memory retrieval is lexical.** It handles approved records and UTF-8 terms but does not understand synonyms or semantic similarity; queries without matching terms receive no memory context.
-13. **Final PR CI is tracked separately.** The implementation commit `99d53d7` is green on push and PR runs, but the final documentation-only commit still needs its PR checks; see the current PR checks and `TEST_REPORT.md`.
+13. **Final PR CI is tracked separately.** See the current PR checks and `TEST_REPORT.md`; an earlier green run does not replace the result for the current HEAD.

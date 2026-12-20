@@ -65,7 +65,7 @@ The final real-model chat run exited with status 0 and no ASAN error report. Ear
 
 ## Desktop and platform verification
 
-The Windows CI job uses `runs-on: windows-2022` with the Visual Studio 17 2022 generator. It builds FLTK, llama.cpp, the CLI, desktop executable, and tests. Push run `50606702161` and PR run `50606705618` for commit `99d53d7` passed both jobs: `personal_ai_desktop.exe` linked, `windows_audio.cpp` compiled, and Windows CTest reported **2/2 targets passed**. The final documentation-only commit is tracked separately in PR #1.
+The Windows CI job uses `runs-on: windows-2022` with the Visual Studio 17 2022 generator. It builds FLTK, llama.cpp, the CLI, desktop executable, and tests. Push run `50606702161` and PR run `50606705618` for commit `99d53d7` passed both jobs: `personal_ai_desktop.exe` linked, `windows_audio.cpp` compiled, and Windows CTest reported **2/2 targets passed**. The current PR run and documentation commits are tracked separately in PR #1.
 
 An FLTK configure/build was also attempted locally. Compilation stopped because the host lacks `X11/Xlocale.h` and other native X11 development files. Therefore:
 
