@@ -3,6 +3,7 @@
 #include <sqlite3.h>
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <ctime>
 #include <fstream>
@@ -417,10 +418,53 @@ Result<std::vector<MemoryRecord>> MemoryStore::search(const std::string& query, 
 }
 
 Result<std::vector<MemoryRecord>> MemoryStore::relevant_context(const std::string& query, std::size_t limit) const {
-    if (limit == 0) {
-        limit = 5;
+    if (limit == 0) limit = 5;
+    limit = std::min<std::size_t>(limit, 20);
+    if (auto result = require_open(database_); !result.ok()) {
+        return Result<std::vector<MemoryRecord>>::from_error(result.error());
     }
-    return search(query, true, std::min<std::size_t>(limit, 20));
+    const std::vector<std::string> stop_words = {
+        "about", "could", "have", "please", "tell", "what", "when", "where", "which", "with", "your", "the", "and", "for", "how", "can", "you"
+    };
+    std::vector<std::string> terms;
+    std::string current;
+    const auto add_term = [&](const std::string& term) {
+        if (term.size() >= 3 && std::find(stop_words.begin(), stop_words.end(), term) == stop_words.end()) {
+            terms.push_back(term);
+        }
+    };
+    for (const unsigned char character : query) {
+        if (character >= 0x80 || std::isalnum(character)) {
+            current.push_back(character < 0x80 ? static_cast<char>(std::tolower(character)) : static_cast<char>(character));
+        } else {
+            if (!current.empty()) add_term(current);
+            current.clear();
+        }
+    }
+    if (!current.empty()) add_term(current);
+    if (terms.empty()) return Result<std::vector<MemoryRecord>>::from_value(std::vector<MemoryRecord>{});
+
+    std::string sql = "SELECT id, content, category, approved, created_at, updated_at FROM memories WHERE approved=1 AND (";
+    for (std::size_t index = 0; index < terms.size(); ++index) {
+        if (index > 0) sql += " OR ";
+        sql += "(content LIKE ? ESCAPE '\\' OR category LIKE ? ESCAPE '\\')";
+    }
+    sql += ") ORDER BY updated_at DESC, id DESC LIMIT ?";
+    auto statement_result = prepare(database_, sql.c_str());
+    if (!statement_result.ok()) return Result<std::vector<MemoryRecord>>::from_error(statement_result.error());
+    StatementGuard statement{statement_result.get()};
+    int parameter = 1;
+    for (const auto& term : terms) {
+        const auto pattern = "%" + escape_like(term) + "%";
+        if (auto result = bind_text(statement.statement, parameter++, pattern); !result.ok()) return Result<std::vector<MemoryRecord>>::from_error(result.error());
+        if (auto result = bind_text(statement.statement, parameter++, pattern); !result.ok()) return Result<std::vector<MemoryRecord>>::from_error(result.error());
+    }
+    sqlite3_bind_int64(statement.statement, parameter, static_cast<sqlite3_int64>(limit));
+    std::vector<MemoryRecord> records;
+    int status = SQLITE_ROW;
+    while ((status = sqlite3_step(statement.statement)) == SQLITE_ROW) records.push_back(read_record(statement.statement));
+    if (status != SQLITE_DONE) return Result<std::vector<MemoryRecord>>::from_error(database_error(database_));
+    return Result<std::vector<MemoryRecord>>::from_value(std::move(records));
 }
 
 Result<void> MemoryStore::export_json(const std::filesystem::path& destination) const {

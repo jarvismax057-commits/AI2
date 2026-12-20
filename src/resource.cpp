@@ -6,6 +6,9 @@
 
 #ifdef _WIN32
 #include <windows.h>
+#include <psapi.h>
+#else
+#include <unistd.h>
 #endif
 
 namespace personal_ai {
@@ -38,6 +41,21 @@ Result<ResourceSnapshot> ResourceMonitor::snapshot() {
     result.available_bytes = available_kib * 1024;
 #endif
     result.used_bytes = result.total_bytes - result.available_bytes;
+#ifdef _WIN32
+    PROCESS_MEMORY_COUNTERS counters{};
+    counters.cb = sizeof(counters);
+    if (GetProcessMemoryInfo(GetCurrentProcess(), &counters, sizeof(counters))) {
+        result.process_used_bytes = counters.WorkingSetSize;
+    }
+#else
+    std::ifstream statm("/proc/self/statm");
+    std::uint64_t size_pages = 0;
+    std::uint64_t resident_pages = 0;
+    if (statm >> size_pages >> resident_pages) {
+        const auto page_size = static_cast<std::uint64_t>(sysconf(_SC_PAGESIZE));
+        result.process_used_bytes = resident_pages * page_size;
+    }
+#endif
     return Result<ResourceSnapshot>::from_value(result);
 }
 

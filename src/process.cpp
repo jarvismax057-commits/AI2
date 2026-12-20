@@ -278,10 +278,15 @@ Result<ProcessResult> ProcessRunner::run(
 Result<std::filesystem::path> ProcessRunner::find_executable(const std::string& name) {
     if (name.empty()) return Result<std::filesystem::path>::from_error("Executable name is empty");
 #ifdef _WIN32
-    char buffer[MAX_PATH];
-    const auto length = SearchPathA(nullptr, name.c_str(), nullptr, MAX_PATH, buffer, nullptr);
-    if (length == 0 || length >= MAX_PATH) return Result<std::filesystem::path>::from_error("Executable not found: " + name);
-    return Result<std::filesystem::path>::from_value(std::filesystem::path(buffer));
+    const auto search = [](const std::string& candidate) -> Result<std::filesystem::path> {
+        char buffer[MAX_PATH];
+        const auto length = SearchPathA(nullptr, candidate.c_str(), nullptr, MAX_PATH, buffer, nullptr);
+        if (length == 0 || length >= MAX_PATH) return Result<std::filesystem::path>::from_error("Executable not found: " + candidate);
+        return Result<std::filesystem::path>::from_value(std::filesystem::path(buffer));
+    };
+    auto result = search(name);
+    if (!result.ok() && std::filesystem::path(name).extension().empty()) return search(name + ".exe");
+    return result;
 #else
     const std::filesystem::path candidate(name);
     if (candidate.has_parent_path()) {

@@ -13,6 +13,8 @@
 
 namespace personal_ai {
 
+class NativeAudioSession;
+
 struct AudioDevice {
     std::string id;
     std::string name;
@@ -58,6 +60,7 @@ public:
 
     ExternalVoiceBackend();
     explicit ExternalVoiceBackend(Config config);
+    ~ExternalVoiceBackend() override;
 
     Result<std::vector<AudioDevice>> discover_devices() override;
     Result<std::vector<std::uint8_t>> capture(const AudioDevice& device, int seconds) override;
@@ -77,6 +80,7 @@ private:
     Result<std::filesystem::path> executable(const std::filesystem::path& configured) const;
 
     Config config_;
+    std::unique_ptr<NativeAudioSession> native_audio_;
     std::atomic_bool cancelled_{false};
 };
 

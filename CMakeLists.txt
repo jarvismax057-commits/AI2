@@ -28,9 +28,13 @@ add_library(personal_ai_core STATIC
     src/voice.cpp
     src/language.cpp
     src/resource.cpp
+    src/windows_audio.cpp
 )
 target_include_directories(personal_ai_core PUBLIC include)
 target_link_libraries(personal_ai_core PUBLIC sqlite3)
+if(WIN32)
+    target_link_libraries(personal_ai_core PRIVATE winmm psapi)
+endif()
 
 if(PERSONAL_AI_ENABLE_LLAMACPP)
     include(FetchContent)
@@ -71,7 +75,13 @@ if(PERSONAL_AI_ENABLE_UI)
     )
     FetchContent_MakeAvailable(fltk)
     add_executable(personal_ai_desktop src/desktop_main.cpp)
+    target_include_directories(personal_ai_desktop PRIVATE ${fltk_SOURCE_DIR} ${fltk_BINARY_DIR})
     target_link_libraries(personal_ai_desktop PRIVATE personal_ai_core fltk)
+    if(WIN32)
+        target_link_libraries(personal_ai_desktop PRIVATE ole32 uuid comctl32 ws2_32)
+    else()
+        target_link_libraries(personal_ai_desktop PRIVATE ${CMAKE_DL_LIBS} Threads::Threads m)
+    endif()
 endif()
 
 if(MSVC)
@@ -93,6 +103,13 @@ if(BUILD_TESTING)
         target_compile_options(personal_ai_tests PRIVATE -Wall -Wextra -Wpedantic)
     endif()
     add_test(NAME personal_ai_tests COMMAND personal_ai_tests)
+    add_test(
+        NAME cli_integration
+        COMMAND ${CMAKE_COMMAND}
+            -DPERSONAL_AI_EXECUTABLE=$<TARGET_FILE:personal_ai>
+            -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/cli_integration_work
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_integration.cmake
+    )
     if(PERSONAL_AI_ENABLE_LLAMACPP)
         add_executable(personal_ai_model_smoke tests/model_smoke.cpp)
         target_link_libraries(personal_ai_model_smoke PRIVATE personal_ai_core)

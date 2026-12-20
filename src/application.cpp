@@ -150,6 +150,9 @@ Result<void> Application::execute(
         if (resources.ok()) {
             output << "Memory total MiB: " << resources.get().total_bytes / (1024 * 1024) << '\n'
                    << "Memory available MiB: " << resources.get().available_bytes / (1024 * 1024) << '\n';
+            if (resources.get().process_used_bytes > 0) {
+                output << "Process resident MiB: " << resources.get().process_used_bytes / (1024 * 1024) << '\n';
+            }
         }
         return Result<void>::success();
     }
@@ -262,9 +265,14 @@ Result<void> Application::execute(
         return Result<void>::from_error("Usage: model list <directory>|use <gguf>|load|unload|status|set <temperature|top-p|top-k> <value>");
     }
     if (command == "chat") {
-        if (arguments.size() < 2) return Result<void>::from_error("Usage: chat <message>");
+        if (arguments.size() == 2 && arguments[1] == "clear") {
+            conversation_.clear();
+            output << "Conversation cleared\n";
+            return Result<void>::success();
+        }
+        if (arguments.size() < 2) return Result<void>::from_error("Usage: chat <message>|clear");
         if (auto result = ensure_model_loaded(); !result.ok()) return result;
-        auto memories = memory_store_.list(true, 100);
+        auto memories = memory_store_.relevant_context(join(arguments, 1), 10);
         if (!memories.ok()) return Result<void>::from_error(memories.error());
         const TokenCallback callback = token_callback ? token_callback : TokenCallback([&output](const std::string& token) {
             output << token << std::flush;

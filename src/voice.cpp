@@ -1,4 +1,5 @@
 #include "personal_ai/voice.h"
+#include "personal_ai/windows_audio.h"
 
 #include <algorithm>
 #include <chrono>
@@ -82,10 +83,13 @@ void parse_devices(const std::string& text, bool input, bool output, std::vector
 
 }
 
-ExternalVoiceBackend::ExternalVoiceBackend() = default;
+ExternalVoiceBackend::ExternalVoiceBackend()
+    : native_audio_(std::make_unique<NativeAudioSession>()) {}
 
 ExternalVoiceBackend::ExternalVoiceBackend(Config config)
-    : config_(std::move(config)) {}
+    : config_(std::move(config)), native_audio_(std::make_unique<NativeAudioSession>()) {}
+
+ExternalVoiceBackend::~ExternalVoiceBackend() = default;
 
 Result<std::filesystem::path> ExternalVoiceBackend::executable(const std::filesystem::path& configured) const {
     return ProcessRunner::find_executable(configured.string());
@@ -109,6 +113,10 @@ Result<ProcessResult> ExternalVoiceBackend::run_checked(
 }
 
 Result<std::vector<AudioDevice>> ExternalVoiceBackend::discover_devices() {
+#ifdef _WIN32
+    cancelled_.store(false);
+    return native_audio_->discover_devices();
+#else
     cancelled_.store(false);
     std::vector<AudioDevice> devices;
     auto capture = run_checked(config_.capture_executable, {"-l"});
@@ -118,12 +126,17 @@ Result<std::vector<AudioDevice>> ExternalVoiceBackend::discover_devices() {
     if (!playback.ok()) return Result<std::vector<AudioDevice>>::from_error(playback.error());
     parse_devices(playback.get().output, false, true, devices);
     return Result<std::vector<AudioDevice>>::from_value(std::move(devices));
+#endif
 }
 
 Result<std::vector<std::uint8_t>> ExternalVoiceBackend::capture(const AudioDevice& device, int seconds) {
     if (device.id.empty() || seconds <= 0 || seconds > 60) {
         return Result<std::vector<std::uint8_t>>::from_error("Invalid capture device or duration");
     }
+#ifdef _WIN32
+    cancelled_.store(false);
+    return native_audio_->capture(device, seconds, [this] { return cancelled_.load(); });
+#else
     cancelled_.store(false);
     TemporaryPath output;
     const auto result = run_checked(config_.capture_executable, {
@@ -135,21 +148,30 @@ Result<std::vector<std::uint8_t>> ExternalVoiceBackend::capture(const AudioDevic
     if (!audio.ok()) return audio;
     if (audio.get().empty()) return Result<std::vector<std::uint8_t>>::from_error("Capture produced no audio");
     return audio;
+#endif
 }
 
 Result<void> ExternalVoiceBackend::play(const AudioDevice& device, const std::vector<std::uint8_t>& wav) {
     if (device.id.empty() || wav.empty()) return Result<void>::from_error("Invalid playback device or audio");
     if (cancelled_.load()) return Result<void>::from_error("Voice operation cancelled");
+#ifdef _WIN32
+    return native_audio_->play(device, wav, [this] { return cancelled_.load(); });
+#else
     TemporaryPath input;
     if (auto result = write_bytes(input.path(), wav); !result.ok()) return result;
     auto result = run_checked(config_.playback_executable, {"-q", "-D", device.id, input.path().string()}, {}, 30000);
     if (!result.ok()) return Result<void>::from_error(result.error());
     return Result<void>::success();
+#endif
 }
 
 Result<std::string> ExternalVoiceBackend::transcribe(const std::vector<std::uint8_t>& wav, const std::string& language) {
     if (wav.empty() || config_.recognition_model.empty() || language.empty()) {
         return Result<std::string>::from_error("Recognition audio, model, or language is not configured");
+    }
+    std::error_code model_error;
+    if (!std::filesystem::is_regular_file(config_.recognition_model, model_error) || model_error) {
+        return Result<std::string>::from_error("Recognition model is not a readable file: " + config_.recognition_model.string());
     }
     if (cancelled_.load()) return Result<std::string>::from_error("Voice operation cancelled");
     TemporaryPath input;
@@ -165,7 +187,9 @@ Result<std::string> ExternalVoiceBackend::transcribe(const std::vector<std::uint
     std::ifstream transcript(prefix.path().string() + ".txt");
     if (!transcript) return Result<std::string>::from_error("Recognizer did not produce a transcript file");
     const std::string text((std::istreambuf_iterator<char>(transcript)), std::istreambuf_iterator<char>());
-    if (text.empty()) return Result<std::string>::from_error("Recognizer produced an empty transcript");
+    if (text.find_first_not_of(" \t\r\n") == std::string::npos) {
+        return Result<std::string>::from_error("Recognizer produced an empty transcript");
+    }
     return Result<std::string>::from_value(text);
 }
 
@@ -179,6 +203,10 @@ Result<std::vector<std::uint8_t>> ExternalVoiceBackend::synthesize(const std::st
     if (text.empty() || model.empty() || !std::isfinite(speed) || speed < 0.5 || speed > 2.0) {
         return Result<std::vector<std::uint8_t>>::from_error("Synthesis text, model, or speed is invalid");
     }
+    std::error_code model_error;
+    if (!std::filesystem::is_regular_file(model, model_error) || model_error) {
+        return Result<std::vector<std::uint8_t>>::from_error("Synthesis model is not a readable file: " + model.string());
+    }
     if (cancelled_.load()) return Result<std::vector<std::uint8_t>>::from_error("Voice operation cancelled");
     TemporaryPath output;
     const auto length_scale = 1.0 / speed;
@@ -190,6 +218,10 @@ Result<std::vector<std::uint8_t>> ExternalVoiceBackend::synthesize(const std::st
     auto audio = read_bytes(output.path());
     if (!audio.ok()) return audio;
     if (audio.get().empty()) return Result<std::vector<std::uint8_t>>::from_error("Synthesis produced no audio");
+    if (audio.get().size() < 12 || !std::equal(audio.get().begin(), audio.get().begin() + 4, "RIFF") ||
+        !std::equal(audio.get().begin() + 8, audio.get().begin() + 12, "WAVE")) {
+        return Result<std::vector<std::uint8_t>>::from_error("Synthesis produced invalid WAVE audio");
+    }
     return audio;
 }
 
@@ -202,8 +234,13 @@ VoiceCapabilities ExternalVoiceBackend::capabilities() const {
         std::error_code error;
         return !path.empty() && std::filesystem::is_regular_file(path, error) && !error;
     };
+#ifdef _WIN32
+    result.capture = true;
+    result.playback = true;
+#else
     result.capture = available(config_.capture_executable);
     result.playback = available(config_.playback_executable);
+#endif
     result.recognition = available(config_.recognizer_executable) && model_available(config_.recognition_model);
     result.synthesis = available(config_.synthesizer_executable) && model_available(config_.synthesis_model);
     return result;
@@ -211,10 +248,12 @@ VoiceCapabilities ExternalVoiceBackend::capabilities() const {
 
 void ExternalVoiceBackend::cancel() {
     cancelled_.store(true);
+    native_audio_->cancel();
 }
 
 void ExternalVoiceBackend::reset() {
     cancelled_.store(false);
+    native_audio_->reset();
 }
 
 bool VoiceActivityDetector::detect(const std::vector<std::uint8_t>& audio, double threshold) {
@@ -261,6 +300,9 @@ Result<std::string> VoiceService::listen(const AudioDevice& device, int seconds)
     if (!settings_.enabled || seconds <= 0 || seconds > 60) {
         return Result<std::string>::from_error("Voice input is disabled or duration is invalid");
     }
+    const auto capabilities = backend_->capabilities();
+    if (!capabilities.capture) return Result<std::string>::from_error("Audio capture is unavailable");
+    if (!capabilities.recognition) return Result<std::string>::from_error("Speech recognition is unavailable; configure whisper.cpp and a recognition model");
     backend_->reset();
     auto audio = backend_->capture(device, seconds);
     if (!audio.ok()) return Result<std::string>::from_error(audio.error());
@@ -270,10 +312,12 @@ Result<std::string> VoiceService::listen(const AudioDevice& device, int seconds)
 
 Result<void> VoiceService::speak(const std::string& text, const AudioDevice& device) {
     if (!settings_.enabled || text.empty()) return Result<void>::from_error("Voice output is disabled or text is empty");
+    const auto capabilities = backend_->capabilities();
+    if (!capabilities.synthesis) return Result<void>::from_error("Speech synthesis is unavailable; configure Piper and a synthesis model");
+    if (!capabilities.playback) return Result<void>::from_error("Audio playback is unavailable");
     backend_->reset();
     auto audio = backend_->synthesize(text, settings_.voice_name, settings_.speed);
     if (!audio.ok()) return Result<void>::from_error(audio.error());
-    if (!backend_->capabilities().playback) return Result<void>::from_error("Audio playback is unavailable");
     return backend_->play(device, audio.get());
 }
 

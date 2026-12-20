@@ -103,6 +103,13 @@ void test_memory_crud_and_context() {
     auto updated = store.update(first.get().id, "Owner likes green tea", "preferences", true);
     expect(updated.ok(), updated.error());
     expect(updated.get().content == "Owner likes green tea", "Memory update failed");
+    auto relevant = store.relevant_context("Tell me about tea", 5);
+    expect(relevant.ok() && relevant.get().size() == 1 && relevant.get()[0].content == "Owner likes green tea", "Natural-language memory retrieval failed");
+    auto no_terms = store.relevant_context("what is it", 5);
+    expect(no_terms.ok() && no_terms.get().empty(), "Stop-word-only query injected unrelated memories");
+    expect(store.add("Owner likes thé", "preferences", true).ok(), "Could not add UTF-8 memory");
+    auto unicode = store.relevant_context("Tell me about thé", 5);
+    expect(unicode.ok() && unicode.get().size() == 1 && unicode.get()[0].content == "Owner likes thé", "UTF-8 memory retrieval failed");
     auto removed = store.remove(second.get().id);
     expect(removed.ok() && removed.get(), "Memory removal failed");
     expect(store.integrity_check().get() == "ok", "Database integrity check failed");
@@ -115,6 +122,12 @@ void test_memory_crud_and_context() {
     const auto exported = temporary.path() / "memory.json";
     expect(store.export_json(exported).ok(), "JSON export failed");
     expect(std::filesystem::file_size(exported) > 2, "JSON export is empty");
+    store.close();
+    MemoryStore reopened(database);
+    expect(reopened.open().ok(), "Could not reopen memory database");
+    auto persisted = reopened.search("green tea", false);
+    expect(persisted.ok() && persisted.get().size() == 1, "Memory did not persist after reopening");
+    expect(reopened.integrity_check().get() == "ok", "Reopened database failed integrity check");
 }
 
 class FakeModel final : public TextModel {
@@ -171,6 +184,14 @@ void test_conversation_and_cancellation() {
     expect(model.last_prompt_.find("Nova") != std::string::npos, "Owner identity missing from prompt");
     expect(model.last_prompt_.find("Approved fact") != std::string::npos, "Approved memory missing from prompt");
     expect(model.last_prompt_.find("Secret unapproved fact") == std::string::npos, "Unapproved memory leaked into prompt");
+    auto follow_up = service.send("Follow up", settings, memories);
+    expect(follow_up.ok(), follow_up.error());
+    expect(model.last_prompt_.find("Tell me about Approved") != std::string::npos, "Previous user turn missing from conversation context");
+    expect(model.last_prompt_.find("Hello world") != std::string::npos, "Previous assistant turn missing from conversation context");
+    service.clear();
+    auto fresh = service.send("Fresh topic", settings, memories);
+    expect(fresh.ok(), fresh.error());
+    expect(model.last_prompt_.find("Tell me about Approved") == std::string::npos, "Clear did not reset conversation history");
 
     bool cancelled = false;
     auto cancelled_result = service.send("Stop", settings, {}, {}, [&cancelled] { return cancelled; });
@@ -310,6 +331,9 @@ void test_resource_snapshot() {
     expect(snapshot.ok(), snapshot.error());
     expect(snapshot.get().total_bytes > 0, "Reported memory total is zero");
     expect(snapshot.get().available_bytes <= snapshot.get().total_bytes, "Available memory exceeds total memory");
+#if defined(__linux__) || defined(_WIN32)
+    expect(snapshot.get().process_used_bytes > 0, "Process resident memory was not reported");
+#endif
 }
 
 void test_development_checks() {
@@ -333,6 +357,39 @@ void test_development_checks() {
     expect(checks.ok(), checks.error());
 }
 
+void test_voice_missing_assets() {
+    ExternalVoiceBackend::Config config;
+    config.recognition_model = "missing-recognition-model.onnx";
+    config.synthesis_model = "missing-synthesis-model.onnx";
+    ExternalVoiceBackend backend(config);
+    const std::vector<std::uint8_t> audio(44, 0);
+    auto transcription = backend.transcribe(audio, "en");
+    expect(!transcription.ok(), "Missing recognition model was accepted");
+    auto synthesis = backend.synthesize("hello", "", 1.0);
+    expect(!synthesis.ok(), "Missing synthesis model was accepted");
+}
+
+void test_development_failed_promotion() {
+    TempDirectory temporary;
+    const auto source = temporary.path() / "source";
+    const auto workspace = temporary.path() / "workspace";
+    std::filesystem::create_directories(source);
+    {
+        std::ofstream(source / "a.txt") << "a-original\n";
+        std::ofstream(source / "b.txt") << "b-original\n";
+    }
+    DevelopmentWorkspace development(source, workspace);
+    expect(development.initialize().ok(), "Could not initialize rollback workspace");
+    expect(development.propose_change("a.txt", "a-modified\n").ok(), "Could not propose first rollback change");
+    expect(development.propose_change("b.txt", "b-modified\n").ok(), "Could not propose second rollback change");
+    std::filesystem::remove(source / "b.txt");
+    std::filesystem::create_directory(source / "b.txt");
+    expect(!development.approve(true).ok(), "Invalid promotion unexpectedly succeeded");
+    std::ifstream input(source / "a.txt");
+    const std::string content((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+    expect(content == "a-original\n", "Failed promotion left a partial source update");
+}
+
 }
 
 int main() {
@@ -344,8 +401,10 @@ int main() {
         {"actions_and_permissions", test_actions_and_permissions},
         {"development_workspace", test_development_workspace},
         {"development_checks", test_development_checks},
+        {"development_failed_promotion", test_development_failed_promotion},
         {"process_runner", test_process_runner},
         {"voice_vad_and_capabilities", test_voice_vad_and_capabilities},
+        {"voice_missing_assets", test_voice_missing_assets},
         {"language_capabilities", test_language_capabilities},
         {"resource_snapshot", test_resource_snapshot},
     };
