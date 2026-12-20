@@ -34,4 +34,4 @@ CMake, a C++17 compiler, and a C compiler are required. The CI workflow uses Git
 
 ## Model assets
 
-Models are owner-supplied local GGUF files and are not included in Git. The verification model used during development was `mradermacher/SmolLM-135M-Instruct-GGUF`, file `SmolLM-135M-Instruct.IQ3_XS.gguf`, SHA-256 `09e26c3ba135e0966554bf2b89b2a8a101f87f0b4752ab11ff7290c3c0d677ed`. Its upstream metadata declares Apache-2.0; the owner must verify the license of any model used.
+Models are owner-supplied local GGUF files and are not included in Git. The verified development asset was `HuggingFaceTB/smollm-135M-instruct-v0.2-Q8_0-GGUF`, file `smollm-135m-instruct-add-basics-q8_0.gguf`, SHA-256 `a98d3857b95b96c156d954780d28f39dcb35b642e72892ee08ddff70719e6220`. Its upstream model card declares Apache-2.0; the owner must verify the license of any model used. Other quantized files are not treated as verified merely because they load.

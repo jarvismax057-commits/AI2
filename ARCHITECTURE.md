@@ -31,9 +31,9 @@ Application
 | `actions` | Scoped permissions, canonical path checks, verified file operations, persistent audit records. |
 | `development` | Isolated source copies, proposals, diffs, owner-approved promotion, rollback, fixed CMake/CTest checks. |
 | `process` | Direct executable invocation without shell interpolation, I/O capture, timeout, cancellation. |
-| `voice` | Audio device discovery, local external speech adapters, VAD, voice state and cancellation. |
+| `voice` / `windows_audio` | WinMM and ALSA audio discovery/capture/playback, local external speech adapters, VAD, voice state and cancellation. |
 | `language` | Heuristic detection and capability reporting based on model/voice metadata. |
-| `resource` | Native total/available memory snapshots. |
+| `resource` | Native total/available and process-resident memory snapshots. |
 | `application` | Integrated command and service lifecycle. |
 | `desktop_main` | Optional FLTK UI, worker-thread generation, UI-thread callbacks. |
 
@@ -43,7 +43,7 @@ Application
 
 ## Conversation and inference
 
-`ConversationService` retains user/assistant turns in a bounded `ContextManager`. It selects relevant approved memories and calls `TextModel::generate_chat`. The default model method uses the portable prompt builder. `LlamaCppModel` applies the GGUF `tokenizer.chat_template` when present and falls back to the portable prompt otherwise.
+`ConversationService` retains user/assistant turns in a bounded `ContextManager`. It selects relevant approved memories and calls `TextModel::generate_chat`. Memory context uses tokenized lexical matching, preserves UTF-8 terms, excludes unapproved records, and returns no context for stop-word-only queries rather than injecting every stored fact. The default model method uses the portable prompt builder. `LlamaCppModel` applies the GGUF `tokenizer.chat_template` when present and falls back to the portable prompt otherwise.
 
 The current decoder implementation rebuilds context state for each request to avoid duplicating conversation history. It truncates oversized prompts, reserves generation space, processes bounded batches, samples with temperature/top-p/top-k, suppresses non-EOG control/markup tokens, and stops on EOG or cancellation. This favors correctness over maximum KV-cache reuse; further optimization is a roadmap item.
 
@@ -55,7 +55,7 @@ The default data directory is platform-specific:
 - macOS: `~/Library/Application Support/PersonalAI`
 - Linux: `$XDG_DATA_HOME/PersonalAI` or `~/.local/share/PersonalAI`
 
-Files include `settings.ini`, `memory.db`, `permissions.ini`, and `actions.log`. SQLite uses prepared statements, a busy timeout, WAL journaling, schema versioning, and integrity checks. Settings and exports use temporary files and replacement. No network transmission is implemented for conversations or memories.
+Files include `settings.ini`, `memory.db`, `permissions.ini`, and `actions.log`. SQLite uses prepared statements, a busy timeout, WAL journaling, schema versioning, and integrity checks. Settings and exports use temporary files and replacement; Windows uses `MoveFileExW` with replace-existing semantics so a failed replacement does not remove the original. No network transmission is implemented for conversations or memories.
 
 ## Security boundaries
 
@@ -67,12 +67,12 @@ Files include `settings.ini`, `memory.db`, `permissions.ini`, and `actions.log`.
 
 ## Threading and lifecycle
 
-The CLI is synchronous. The FLTK frontend runs chat generation in a joinable worker and uses `Fl::awake` for UI updates. Cancellation is propagated through the model abort callback and process runner. Desktop destruction requests cancellation and waits for the worker. Model and context cleanup is deterministic; the llama.cpp backend is released at process exit.
+The CLI is synchronous. The FLTK frontend runs chat generation in a joinable worker and uses `Fl::awake` for UI updates. It provides Chat, Console, and Models tabs, including model load/unload and New Chat controls. Cancellation is propagated through the model abort callback and process runner. Desktop destruction requests cancellation and waits for the worker. Model and context cleanup is deterministic; the llama.cpp backend is released at process exit.
 
 ## Platform adapters
 
-Portable core code uses C++17 and SQLite. Resource reporting uses `/proc/meminfo` on Linux and `GlobalMemoryStatusEx` on Windows. Process and temp-file implementations have POSIX and Windows branches. FLTK is optional and pinned. Voice capture/playback currently uses ALSA-compatible external commands; native Windows audio and hardware validation remain pending.
+Portable core code uses C++17 and SQLite. Resource reporting uses `/proc/meminfo` and `/proc/self/statm` on Linux and `GlobalMemoryStatusEx` plus `GetProcessMemoryInfo` on Windows. Process and temp-file implementations have POSIX and Windows branches. FLTK is optional and pinned. Voice capture/playback uses native WinMM on Windows and ALSA-compatible external commands elsewhere; hardware validation remains pending.
 
 ## Known architectural limits
 
-The FLTK frontend currently provides Chat and Console tabs rather than a fully polished set of dedicated settings pages. Voice command-line compatibility depends on installed tool versions. Language detection is heuristic and capability claims are limited to available metadata. These limitations are recorded rather than hidden.
+The FLTK frontend provides Chat, Console, and Models tabs rather than a fully polished set of dedicated settings pages. Voice command-line compatibility depends on installed tool versions. Language detection is heuristic and capability claims are limited to available metadata. These limitations are recorded rather than hidden.

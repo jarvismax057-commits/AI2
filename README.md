@@ -8,15 +8,16 @@ The complete owner requirements are preserved in [docs/PROJECT_REQUIREMENTS.md](
 
 - C++17/CMake portable core and interactive CLI.
 - Versioned persistent identity, personality, model, voice, and privacy settings.
-- SQLite memory CRUD, categories, search, approved-only context retrieval, JSON export, backup, restore, and integrity checks.
+- SQLite memory CRUD, categories, search, approved-only lexical context retrieval (including UTF-8 terms), JSON export, backup, restore, and integrity checks.
 - GGUF discovery and header validation.
 - Genuine llama.cpp CPU inference with model loading/unloading, streaming, cancellation, chat templates, sampling, context truncation, and model metadata language reporting.
 - Conversation history, owner identity, personality prompts, and relevant approved memories.
 - Fail-closed file permissions, verified file actions, explicit overwrite/delete confirmation, and persistent audit history.
 - Isolated supervised-development workspaces with diffs, explicit owner-approved promotion, rollback, and fixed CMake/CTest execution.
-- Local voice adapter interfaces for ALSA capture/playback, whisper.cpp transcription, Piper synthesis, energy VAD, and cancellation. Voice hardware and speech models are not verified in this environment.
-- Optional FLTK desktop frontend with streaming chat, cancellation, and a command console.
-- Linux memory reporting and conservative multilingual capability reporting.
+- Local voice adapter interfaces for WinMM and ALSA capture/playback, whisper.cpp transcription, Piper synthesis, energy VAD, and cancellation. Voice hardware and speech models are not verified in this environment.
+- Optional FLTK desktop frontend with streaming chat, cancellation, model load/unload controls, New Chat, and a command console.
+- Linux and Windows process-memory reporting plus conservative multilingual capability reporting.
+- Executable-level CLI integration coverage for identity, approved/unapproved memory, permissions, file actions, and persistence.
 
 ## Build: portable core without inference
 
@@ -49,7 +50,7 @@ cmake -S . -B build-desktop -DCMAKE_BUILD_TYPE=Release -DPERSONAL_AI_ENABLE_UI=O
 cmake --build build-desktop --target personal_ai_desktop --parallel 2
 ```
 
-Linux requires the native X11 development headers and libraries. The FLTK target was not compiled on the current headless host because those headers are absent. Windows CI is configured to build the desktop and inference targets with Visual Studio 2022.
+Linux requires the native X11 development headers and libraries. The FLTK target was not compiled on the current headless host because those headers are absent. Windows CI uses the `windows-2022` runner with Visual Studio 2022 and builds the desktop, llama.cpp, CLI, and test targets; consult the current CI result before claiming Windows runtime verification.
 
 Windows 11 configuration example:
 
@@ -128,7 +129,7 @@ voice speak Hello
 voice status
 ```
 
-Capability output is based on installed executables and model files. No microphone, transcription, synthesis, or audible playback result is claimed without hardware verification. External command-line options vary by tool version; consult the installed tool documentation.
+On Windows, device discovery and PCM capture/playback use the native WinMM adapter (`winmm:in:-1` and `winmm:out:-1` select the defaults). Recognition and synthesis still require compatible local `whisper-cli` and Piper executables plus model files. Capability output is based on installed executables, model files, and platform audio support. No microphone, transcription, synthesis, or audible playback result is claimed without hardware verification. External command-line options vary by tool version; consult the installed tool documentation.
 
 ## Security and privacy
 

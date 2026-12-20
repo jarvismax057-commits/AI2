@@ -10,49 +10,47 @@ cmake --build build --parallel 2
 ctest --test-dir build --output-on-failure
 ```
 
-Result: **1/1 CTest target passed**, containing 11 internal test groups:
+Result: **2/2 CTest targets passed**, containing 13 internal test groups and the executable-level CLI workflow:
 
 - settings round-trip and validation
-- SQLite memory CRUD, approved search, backup/restore, export, integrity
-- conversation streaming, approved-memory isolation, cancellation
+- SQLite memory CRUD, approved search, UTF-8 context, backup/restore, export, reopen persistence, and integrity
+- conversation streaming, history, approved-memory isolation, and cancellation
 - GGUF discovery and validation
-- permissions, path boundaries, verified actions, audit persistence
-- development proposal isolation, approval gate, rollback
+- permissions, path boundaries, verified actions, and audit persistence
+- development proposal isolation, approval gate, promotion, rollback, and failed-promotion recovery
 - actual isolated CMake/CTest build and test
-- direct process input/output and cancellation
-- voice VAD and conservative capability reporting
+- cross-platform process helper input, output, and cancellation
+- voice VAD, missing assets, and conservative capability reporting
 - language detection and capability reporting
-- native resource snapshot
+- native resource snapshots
+- CLI identity, approved/unapproved memory, permissions, file actions, and persistence across processes
 
-The Release build with llama.cpp also passed the same CTest target:
-
-```sh
-cmake -S . -B build-llama -DCMAKE_BUILD_TYPE=Release -DPERSONAL_AI_ENABLE_UI=OFF -DPERSONAL_AI_ENABLE_LLAMACPP=ON
-cmake --build build-llama --parallel 2
-ctest --test-dir build-llama --output-on-failure
-```
+The Release build with llama.cpp and the AddressSanitizer build also passed the CTest targets. The process tests use `tests/process_helper.cpp` rather than platform-specific `/bin` commands, so the same checks run on Windows.
 
 ## Real model verification
 
-A real GGUF was downloaded once for verification:
+The verified GGUF asset was downloaded once from the official model repository:
 
-- File: `SmolLM-135M-Instruct.IQ3_XS.gguf`
-- Size: approximately 85 MiB
-- SHA-256: `09e26c3ba135e0966554bf2b89b2a8a101f87f0b4752ab11ff7290c3c0d677ed`
+- Repository: `HuggingFaceTB/smollm-135M-instruct-v0.2-Q8_0-GGUF`
+- File: `smollm-135m-instruct-add-basics-q8_0.gguf`
+- Size: approximately 139 MiB
+- SHA-256: `a98d3857b95b96c156d954780d28f39dcb35b642e72892ee08ddff70719e6220`
+- Upstream model-card license: Apache-2.0
 
 Commands completed successfully:
 
 ```sh
-./build-llama/personal_ai_model_smoke /tmp/SmolLM-135M-Instruct.IQ3_XS.gguf
-./build-llama/personal_ai_model_cancel /tmp/SmolLM-135M-Instruct.IQ3_XS.gguf
+./build-llama/personal_ai_model_smoke /tmp/smollm-135m-official-q8.gguf
+./build-llama/personal_ai_model_cancel /tmp/smollm-135m-official-q8.gguf
 ```
 
 Results:
 
 - Real model load: **passed**.
-- Real token generation and streaming: **passed**; nonempty output was produced.
-- Real decoder cancellation: **passed**; generation stopped with a cancellation result.
-- Integrated CLI chat with identity, memory, chat template, and sampling: **passed** with genuine model output. Output quality is model-dependent and is not a claim of production conversational quality.
+- Real token generation and streaming: **passed**; genuine relevant text was produced.
+- Real decoder cancellation: **passed**; generation stopped with a cancellation result. During forced cancellation, llama.cpp emitted its graph-abort diagnostic; the cancellation result was still verified.
+- Integrated CLI chat with identity, approved memory, chat template, sampling, and a follow-up turn: **passed** with genuine model output. Output quality remains model-dependent and is not a production quality guarantee.
+- Reference-client comparison: the official asset produced `Hello! How can I help you today?` with `llama-simple-chat`. Earlier third-party IQ3/Q4 assets produced unrelated output in both the reference client and this application and are not used as quality evidence.
 
 ## Sanitizer verification
 
@@ -67,15 +65,23 @@ The final real-model chat run exited with status 0 and no ASAN error report. Ear
 
 ## Desktop and platform verification
 
-An FLTK configure/build was attempted with `PERSONAL_AI_ENABLE_UI=ON`. Configuration found the pinned FLTK source, but compilation stopped because the host lacks `X11/Xlocale.h` and other native X11 development files. Therefore:
+The Windows CI job uses `runs-on: windows-2022` with the Visual Studio 17 2022 generator. It builds FLTK, llama.cpp, the CLI, desktop executable, and tests. Push run `50605899851` for commit `ca3fdd1` passed both jobs: `personal_ai_desktop.exe` linked, `windows_audio.cpp` compiled, and Windows CTest reported **2/2 targets passed**. The corresponding PR run and the final documentation commit are tracked separately in PR #1.
 
-- FLTK desktop compilation: **not verified on this host**.
-- Windows 11 compilation/runtime: **not verified locally**.
-- Windows CI: configured in `.github/workflows/ci.yml`; result pending external CI.
+An FLTK configure/build was also attempted locally. Compilation stopped because the host lacks `X11/Xlocale.h` and other native X11 development files. Therefore:
+
+- FLTK desktop compilation: **not verified on this Linux host**.
+- Windows 11 desktop runtime: **not verified locally**.
+- Windows audio hardware: **not verified**.
+- Windows CI: see the current PR checks and the final result recorded below.
 
 ## Resource measurements
 
-The development host reported approximately 5.9 GiB total RAM during verification. The real model and tests ran on CPU. No claim is made that the complete application fits an 8 GB Windows device without further combined workload measurements.
+The development host reported `MemTotal: 6210280 kB` (approximately 5.9 GiB RAM). Measurements used Python `resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss` around real child-process runs:
+
+- Official Q8 model smoke test: **192292 KiB** maximum RSS (approximately 188 MiB).
+- Integrated CLI model/load/identity/memory/two-chat run: **228000 KiB** maximum RSS (approximately 223 MiB).
+
+These are small-model, host-specific measurements. They do not prove combined FLTK, voice, larger-model, or Windows suitability for an 8 GB target.
 
 ## Outstanding owner approvals and assets
 
@@ -86,4 +92,4 @@ The development host reported approximately 5.9 GiB total RAM during verificatio
 
 ## Latest implementation commit
 
-The implementation checkpoint before this documentation update is `a0a89d2` (`Harden platform edges and add verification tools`). Use `git log -1` for the final delivery commit.
+The implementation checkpoint before this documentation update is `ca3fdd1` (`Isolate Win32 file replacement and strengthen cancellation tests`). Use `git log -1` for the final delivery commit.

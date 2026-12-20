@@ -14,6 +14,7 @@ The assistant has no developer-assigned personal name. Owner-selected identity a
 - Targets are canonically resolved and checked component-by-component to prevent path-prefix and `..` escapes.
 - Reads have a size limit. Writes default to refusing existing files and verify content after writing. Deletion requires explicit confirmation and never targets directories.
 - Every action attempt is recorded in `actions.log`.
+- Temporary-file replacement uses atomic platform replacement; Windows uses `MoveFileExW` rather than deleting the destination first.
 - There is no unrestricted arbitrary shell execution for computer actions.
 
 ## Supervised development
